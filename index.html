@@ -1,0 +1,1279 @@
+<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>SkkaLauncher With Vodka</title>
+    <link
+      rel="stylesheet"
+      href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css"
+    />
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body>
+    <div class="app-shell">
+      <!-- 커스텀 프레임리스 타이틀바 (로고+이름 가운데) -->
+      <header class="titlebar" data-tauri-drag-region>
+        <div class="titlebar-spacer" data-tauri-drag-region></div>
+        <div class="titlebar-center" data-tauri-drag-region>
+          <img class="brand-logo" src="/logo.png" width="24" height="24" alt="SkkaLauncher With Vodka" />
+          <h1 class="brand-title" data-tauri-drag-region>SkkaLauncher With Vodka</h1>
+        </div>
+        <div class="win-controls" aria-label="창 제어">
+          <button type="button" id="win-min" class="win-btn" title="최소화" aria-label="최소화">─</button>
+          <button type="button" id="win-max" class="win-btn" title="최대화 또는 복원" aria-label="최대화">□</button>
+          <button type="button" id="win-close" class="win-btn win-close" title="닫기" aria-label="닫기">✕</button>
+        </div>
+      </header>
+
+      <div class="app-body">
+        <!-- 왼쪽 사이드바 (접기 지원) -->
+        <aside id="sidebar" class="sidebar">
+          <div class="sidebar-top">
+            <div class="theme-switch" role="group" aria-label="테마 선택" style="margin-bottom: 6px">
+              <button type="button" class="theme-opt" data-theme-opt="system" title="시스템 테마">자동</button>
+              <button type="button" class="theme-opt" data-theme-opt="light" title="주간모드">☀</button>
+              <button type="button" class="theme-opt" data-theme-opt="dark" title="야간모드">☾</button>
+            </div>
+            <button type="button" id="btn-toggle-sidebar" class="sidebar-toggle" title="사이드바 접기/펼치기" aria-label="사이드바 접기/펼치기">
+              <span class="nav-label">메뉴</span>
+              <span class="toggle-arrow">‹</span>
+            </button>
+            <nav class="side-nav" role="tablist" aria-label="핵심 메뉴">
+              <button type="button" class="tab-btn active" data-tab="home" role="tab" aria-selected="true" title="홈">
+                <span class="tab-inner"><span class="nav-icon">🏠</span><span class="nav-label">홈</span></span>
+              </button>
+              <button type="button" class="tab-btn" data-tab="mods" role="tab" aria-selected="false" title="모드 · 런타임">
+                <span class="tab-inner"><span class="nav-icon">🧩</span><span class="nav-label">모드 · 런타임</span></span>
+                <span id="mods-dot" class="update-dot hidden" aria-hidden="true"></span>
+              </button>
+              <button type="button" class="tab-btn" data-tab="graphics" role="tab" aria-selected="false" title="그래픽 설정">
+                <span class="tab-inner"><span class="nav-icon">⚙</span><span class="nav-label">그래픽</span></span>
+              </button>
+              <button type="button" class="tab-btn" data-tab="kbm" role="tab" aria-selected="false" title="키마 조작">
+                <span class="tab-inner"><span class="nav-icon">⌨</span><span class="nav-label">조작</span></span>
+              </button>
+              <button type="button" class="tab-btn" data-tab="save" role="tab" aria-selected="false" title="세이브 백업">
+                <span class="tab-inner"><span class="nav-icon">💾</span><span class="nav-label">세이브</span></span>
+              </button>
+            </nav>
+
+            <div class="side-nav-divider" aria-hidden="true"></div>
+
+            <nav class="side-nav-footer" role="tablist" aria-label="유틸리티 및 설정">
+              <button type="button" class="tab-btn" data-tab="diag" role="tab" aria-selected="false" title="진단 · 복구">
+                <span class="tab-inner"><span class="nav-icon">🩺</span><span class="nav-label">진단 · 복구</span></span>
+                <span id="diag-dot" class="update-dot dot-warn hidden" aria-hidden="true"></span>
+              </button>
+              <button type="button" class="tab-btn" data-tab="paths" role="tab" aria-selected="false" title="런처 설정">
+                <span class="tab-inner"><span class="nav-icon">📁</span><span class="nav-label">런처 설정</span></span>
+              </button>
+              <button type="button" id="btn-sidebar-vodka-gh" class="vodka-ver-badge vodka-ver-btn" title="VODKA 공식 GitHub 열기">
+                <img class="gh-logo" src="/github-logo.svg" alt="GitHub" />
+                <span>VODKA GitHub</span>
+              </button>
+            </nav>
+          </div>
+        </aside>
+
+        <!-- 메인 콘텐츠 영역 -->
+        <main class="app-main">
+          <!-- 탭 0: 홈 (Home) -->
+          <section id="panel-home" class="tab-panel active" role="tabpanel">
+            <!-- P0: 최초 실행 / 경로 미설정 자동 확인 온보딩 카드 -->
+            <article id="home-onboarding-card" class="onboarding-card hidden">
+              <div class="section-header" style="margin-bottom: 0">
+                <div>
+                  <h2 class="headline">게임 실행 전 경로를 먼저 확인해요</h2>
+                  <p class="subtext">아래 두 폴더만 연결되면 바로 [게임 시작]을 누를 수 있어요.</p>
+                </div>
+                <button type="button" id="btn-onboard-dismiss" class="btn btn-ghost btn-xs">닫기</button>
+              </div>
+              <div class="onboarding-rows">
+                <div class="onboarding-row">
+                  <div>
+                    <strong>게임 원본 폴더</strong>
+                    <div id="onboard-game-status" class="subtext" style="margin-top: 2px">확인 중...</div>
+                  </div>
+                  <button type="button" id="btn-onboard-pick-game" class="btn btn-soft btn-sm">폴더 선택</button>
+                </div>
+                <div class="onboarding-row">
+                  <div>
+                    <strong>VODKA 폴더 (vodka.exe)</strong>
+                    <div id="onboard-vodka-status" class="subtext" style="margin-top: 2px">확인 중...</div>
+                  </div>
+                  <button type="button" id="btn-onboard-pick-vodka" class="btn btn-soft btn-sm">폴더 선택</button>
+                </div>
+              </div>
+            </article>
+
+            <!-- P0: 3-Tier 선제적 상태 알약 (정상 시 숨김, 조치 필요 시에만 노출) -->
+            <button type="button" id="home-health-pill" class="health-pill hidden" aria-live="polite">
+              <span id="health-pill-icon" aria-hidden="true">⚠</span>
+              <span id="health-pill-text" class="health-pill-msg">상태 확인 중...</span>
+              <span id="health-pill-action" class="health-pill-action">확인 →</span>
+            </button>
+
+            <!-- 플레이 중 카드 (vodka.exe 실행 시 표시) -->
+            <article id="home-playing-card" class="card playing-card hidden">
+              <div>
+                <h2 class="playing-title">플레이 중</h2>
+                <p class="subtext" style="margin-top: 2px">변경 사항이 자동 저장됩니다</p>
+              </div>
+              <div class="playing-stats">
+                <div class="playing-stat">
+                  <span class="playing-stat-label">프레임 속도</span>
+                  <div class="playing-stat-value"><span id="stat-fps">--</span><span class="playing-stat-unit">FPS</span></div>
+                </div>
+                <div class="playing-stat">
+                  <span class="playing-stat-label">프레임 시간</span>
+                  <div class="playing-stat-value"><span id="stat-frametime">--</span><span class="playing-stat-unit">ms</span></div>
+                </div>
+                <div class="playing-stat">
+                  <span class="playing-stat-label">플레이 시간</span>
+                  <div class="playing-stat-value" id="stat-playtime">00:00</div>
+                </div>
+              </div>
+            </article>
+
+            <!-- 빠른 설정 (스크린샷 1 스타일) -->
+            <article class="card">
+              <div class="gfx-header" style="margin-bottom: 10px">
+                <div>
+                  <h2 class="headline">빠른 설정</h2>
+                  <p class="subtext">자주 바꾸는 핵심 옵션만 간편하게 조절해요.</p>
+                </div>
+                <button type="button" class="btn btn-ghost btn-sm" data-go-tab="graphics">전체 설정 →</button>
+              </div>
+              <div class="gfx-rows">
+                <div class="gfx-row">
+                  <div class="gfx-row-info">
+                    <div class="gfx-row-title">콘솔 프로필 <button type="button" class="quick-deeplink" data-gfx-jump="display:gfx-console">상세 ↗</button></div>
+                    <div class="gfx-row-desc">Series S는 비디오 메모리를 적게 사용하고 Series X는 더 세밀한 그래픽을 보여 줍니다.</div>
+                  </div>
+                  <div class="gfx-row-ctrl">
+                    <div id="home-console-seg" class="home-seg-row">
+                      <button type="button" class="home-seg-btn" data-val="series-s">Series S</button>
+                      <button type="button" class="home-seg-btn" data-val="series-x">Series X</button>
+                    </div>
+                  </div>
+                </div>
+                <div class="gfx-row">
+                  <div class="gfx-row-info">
+                    <div class="gfx-row-title">해상도 <button type="button" class="quick-deeplink" data-gfx-jump="display:gfx-resolution">상세 ↗</button></div>
+                    <div class="gfx-row-desc">게임 출력 화면 크기입니다.</div>
+                  </div>
+                  <div class="gfx-row-ctrl">
+                    <select id="home-resolution">
+                      <option value="default">기본값 (자동)</option>
+                      <option value="3840x2400">3840×2400 (WQUXGA · 16:10)</option>
+                      <option value="3840x2160">3840×2160 (4K UHD)</option>
+                      <option value="3440x1440">3440×1440 (WQHD · 21:9)</option>
+                      <option value="2560x1600">2560×1600 (WQXGA · 16:10)</option>
+                      <option value="2560x1440">2560×1440 (QHD)</option>
+                      <option value="1920x1200">1920×1200 (WUXGA · 16:10)</option>
+                      <option value="1920x1080">1920×1080 (FHD)</option>
+                      <option value="1680x1050">1680×1050 (WSXGA+ · 16:10)</option>
+                      <option value="1664x936">1664×936 (16:9)</option>
+                      <option value="1280x800">1280×800 (WXGA · 16:10)</option>
+                      <option value="1280x720">1280×720 (HD)</option>
+                    </select>
+                  </div>
+                </div>
+                <div class="gfx-row">
+                  <div class="gfx-row-info">
+                    <div class="gfx-row-title">업스케일러 <button type="button" class="quick-deeplink" data-gfx-jump="ingame:upscaler">상세 ↗</button></div>
+                    <div class="gfx-row-desc">렌더링하는 픽셀 수를 줄여 FPS를 높입니다.</div>
+                  </div>
+                  <div class="gfx-row-ctrl home-ctrl-stack">
+                    <div id="home-upscaler-seg" class="home-seg-row" role="group" aria-label="업스케일러 모델">
+                      <button type="button" class="home-seg-btn" data-val="auto">자동</button>
+                      <button type="button" class="home-seg-btn" data-val="off">게임 기본값 (TAAU)</button>
+                      <button type="button" class="home-seg-btn" data-val="dlss">DLSS</button>
+                      <button type="button" class="home-seg-btn" data-val="fsr">FSR</button>
+                      <button type="button" class="home-seg-btn" data-val="xess">XeSS</button>
+                    </div>
+                    <select id="home-upscaler-mode" style="min-width: 225px" aria-label="업스케일러 품질 프리셋">
+                      <option value="auto">자동</option>
+                      <option value="native">네이티브 (DLAA)</option>
+                      <option value="ultra quality">울트라 퀄리티</option>
+                      <option value="quality">품질</option>
+                      <option value="balanced">균형</option>
+                      <option value="performance">성능</option>
+                      <option value="ultra performance">초고성능</option>
+                    </select>
+                  </div>
+                </div>
+                <div class="gfx-row">
+                  <div class="gfx-row-info">
+                    <div class="gfx-row-title">프레임 생성 <button type="button" class="quick-deeplink" data-gfx-jump="ingame:frame_generation">상세 ↗</button></div>
+                    <div class="gfx-row-desc">프레임을 추가로 생성해 움직임을 더 부드럽게 만듭니다.</div>
+                    <span id="home-fg-reason" class="hw-reason-hint hidden"></span>
+                  </div>
+                  <div class="gfx-row-ctrl home-ctrl-stack">
+                    <div class="home-ctrl-row">
+                      <div id="home-fg-toggle-seg" class="home-seg-row" role="group" aria-label="프레임 생성 사용 여부">
+                        <button type="button" class="home-seg-btn" data-val="off">끄기</button>
+                        <button type="button" class="home-seg-btn" data-val="on">켜기</button>
+                      </div>
+                      <div id="home-fggen-seg" class="home-seg-row" role="group" aria-label="프레임 생성 모델">
+                        <button type="button" class="home-seg-btn" data-val="auto">자동</button>
+                        <button type="button" class="home-seg-btn" data-val="dlss">DLSS</button>
+                        <button type="button" class="home-seg-btn" data-val="fsr">FSR</button>
+                        <button type="button" class="home-seg-btn" data-val="xess">XeSS</button>
+                      </div>
+                    </div>
+                    <div id="home-fg-seg" class="home-seg-row" role="group" aria-label="프레임 생성 배수">
+                      <button type="button" class="home-seg-btn" data-val="2x">2×</button>
+                      <button type="button" class="home-seg-btn" data-val="3x">3×</button>
+                      <button type="button" class="home-seg-btn" data-val="4x">4×</button>
+                      <button type="button" class="home-seg-btn hidden" data-val="5x">5×</button>
+                      <button type="button" class="home-seg-btn hidden" data-val="6x">6×</button>
+                    </div>
+                    <div id="home-mfg-bar" class="home-mfg-bar hidden" role="region" aria-label="XeMFG 배수 해제 및 Dynamic 목표 FPS">
+                      <button type="button" id="btn-home-xemfg-standalone" class="mfg-chip-toggle hidden" aria-pressed="false" title="OptiScaler 없이 MFG-Unlocker 단독(Intel XeSS 3.0.2)으로 2×~6× 배수 해제">
+                        <span class="mfg-chip-dot" aria-hidden="true"></span>
+                        <span>XeMFG 배수 해제 (옵티 없이 2×~6×)</span>
+                      </button>
+                      <button type="button" id="btn-home-xemfg-prepare" class="mfg-chip-prep hidden" title="MFGUnlocker.dll 및 Intel XeSS 3.0.2 (RTXMFG-XeSS) 자동 설치">
+                        런타임 자동 준비
+                      </button>
+                      <button type="button" id="btn-home-dyn-mfg" class="mfg-chip-toggle" aria-pressed="false" title="목표 FPS에 맞춰 프레임 생성 배수를 실시간 자동 조절">
+                        <span class="mfg-chip-dot" aria-hidden="true"></span>
+                        <span>목표 FPS (Dynamic)</span>
+                      </button>
+                      <div id="home-dyn-fps-wrap" class="mfg-fps-group hidden">
+                        <input type="number" id="home-dyn-target-fps" class="mfg-fps-input" min="0" max="360" step="1" placeholder="자동(주사율)" aria-label="Dynamic MFG 목표 FPS (0은 주사율 자동)" />
+                        <div class="mfg-fps-presets" role="group" aria-label="목표 FPS 프리셋">
+                          <button type="button" class="mfg-preset-btn" data-fps="0">자동</button>
+                          <button type="button" class="mfg-preset-btn" data-fps="120">120</button>
+                          <button type="button" class="mfg-preset-btn" data-fps="144">144</button>
+                          <button type="button" class="mfg-preset-btn" data-fps="240">240</button>
+                        </div>
+                      </div>
+                    </div>
+                    <p id="home-mfg-fsr-note" class="home-mfg-fsr-note hidden">AMD FSR 프레임 생성은 구조상 2× 고정이며 Dynamic 목표 FPS를 지원하지 않아요.</p>
+                  </div>
+                </div>
+                <div class="gfx-row">
+                  <div class="gfx-row-info">
+                    <div class="gfx-row-title">FPS 제한 <button type="button" class="quick-deeplink" data-gfx-jump="ingame:frame_rate">상세 ↗</button></div>
+                    <div class="gfx-row-desc">게임의 최대 프레임 상한입니다.</div>
+                  </div>
+                  <div class="gfx-row-ctrl">
+                    <div id="home-fps-seg" class="home-seg-row">
+                      <button type="button" class="home-seg-btn" data-val="auto">자동</button>
+                      <button type="button" class="home-seg-btn" data-val="20">20</button>
+                      <button type="button" class="home-seg-btn" data-val="30">30</button>
+                      <button type="button" class="home-seg-btn" data-val="40">40</button>
+                      <button type="button" class="home-seg-btn" data-val="60">60</button>
+                    </div>
+                  </div>
+                </div>
+                <div class="gfx-row">
+                  <div class="gfx-row-info">
+                    <div class="gfx-row-title">셰이더 준비 (최초 1회 / 업데이트 후 권장)</div>
+                    <div class="gfx-row-desc">게임 실행 전 셰이더를 미리 컴파일해 플레이 중 화면 멈춤(스터터링)을 크게 줄여 줘요. 처음 실행하거나 VODKA 업데이트 직후에 한 번 눌러 주세요.</div>
+                  </div>
+                  <div class="gfx-row-ctrl home-ctrl-stack">
+                    <div class="home-ctrl-row">
+                      <select id="home-shader-mode" style="min-width: 112px" title="셰이더 준비 모드">
+                        <option value="fast">빠름</option>
+                        <option value="balanced">균형</option>
+                        <option value="full" selected>전체</option>
+                      </select>
+                      <button type="button" id="btn-prepare-shaders" class="btn btn-soft btn-sm">셰이더 준비 실행</button>
+                    </div>
+                    <div class="home-ctrl-row">
+                      <button type="button" id="btn-open-cache-dir" class="btn btn-ghost btn-xs">캐시 폴더 열기</button>
+                      <button type="button" id="btn-open-log-dir" class="btn btn-ghost btn-xs">로그 폴더 열기</button>
+                    </div>
+                  </div>
+                </div>
+                <div id="shader-progress-box" class="shader-progress-box hidden">
+                  <div class="shader-progress-head">
+                    <span id="shader-progress-label" class="shader-progress-label">셰이더 준비 중...</span>
+                    <div class="shader-progress-actions">
+                      <span id="shader-progress-pct" class="shader-progress-pct">0%</span>
+                      <button type="button" id="btn-stop-shaders" class="btn btn-danger-soft btn-xs">중단</button>
+                    </div>
+                  </div>
+                  <div class="shader-progress-track">
+                    <div id="shader-progress-fill" class="shader-progress-fill" style="width: 0%"></div>
+                  </div>
+                  <details class="shader-log-details" open>
+                    <summary class="shader-log-summary">셰이더 준비 실시간 로그</summary>
+                    <pre id="shader-log-pre" class="live-log-pre"></pre>
+                  </details>
+                </div>
+                <div class="gfx-row">
+                  <div class="gfx-row-info">
+                    <div class="gfx-row-title">셰이더 준비 - 컴파일 진행률 숨기기</div>
+                    <div class="gfx-row-desc">플레이 중 화면 상단의 셰이더 컴파일 진행률 배너를 숨겨요. (VODKA v0.7.0+)</div>
+                  </div>
+                  <div class="gfx-row-ctrl">
+                    <div id="home-hide-pipeline-seg" class="home-seg-row" role="group" aria-label="셰이더 준비 - 컴파일 진행률 숨기기">
+                      <button type="button" class="home-seg-btn" data-val="false">끄기</button>
+                      <button type="button" class="home-seg-btn" data-val="true">켜기</button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </article>
+          </section>
+
+          <!-- 탭 2: 그래픽 설정 (세로 리스트 + [끄기|켜기] 토글 + 실험적 그래픽 설정) -->
+          <section id="panel-graphics" class="tab-panel" role="tabpanel">
+            <article class="card gfx-head-card">
+              <div class="gfx-header">
+                <div>
+                  <h2 class="headline">그래픽 설정</h2>
+                  <p class="subtext">실행 옵션, 인게임 설정, 실험적 그래픽 옵션을 한곳에서 관리해요.</p>
+                </div>
+                <div class="gfx-header-actions">
+                  <span id="gfx-save-status" class="status-pill ok">자동 저장됨 ✓</span>
+                  <button type="button" id="btn-reset-graphics" class="btn btn-danger-soft btn-sm">설정 초기화</button>
+                  <button type="button" id="btn-export-preset" class="btn btn-soft btn-sm">프리셋 내보내기</button>
+                  <button type="button" id="btn-import-preset" class="btn btn-soft btn-sm">프리셋 불러오기</button>
+                  <button type="button" id="btn-save-graphics" class="btn btn-primary btn-sm" style="height: 34px; padding: 0 15px">지금 저장</button>
+                </div>
+              </div>
+
+              <div id="gfx-launcher-warn" class="gfx-warn hidden">
+                ⚠ VODKA 공식 런처(vodka-launcher.exe)가 실행 중이라 설정 충돌 방지를 위해 저장이 잠겨 있어요. 런처를 종료한 뒤 다시 시도해 주세요.
+              </div>
+
+              <div class="gfx-subtabs" role="tablist" aria-label="그래픽 설정 분류">
+                <button type="button" class="gfx-subtab active" data-gfx-tab="display" aria-selected="true">디스플레이 · DLSS</button>
+                <button type="button" class="gfx-subtab" data-gfx-tab="ingame" aria-selected="false">인게임 그래픽</button>
+                <button type="button" class="gfx-subtab" data-gfx-tab="experimental" aria-selected="false">실험적 그래픽</button>
+                <button type="button" class="gfx-subtab" data-gfx-tab="advanced" aria-selected="false">VRAM · 고급 · 컨트롤러</button>
+              </div>
+
+              <div class="gfx-search-bar">
+                <span class="gfx-search-icon" aria-hidden="true">🔍</span>
+                <input id="gfx-search" type="search" placeholder="설정 검색 (예: 텍스처, 그림자, DLSS, FOV, @modified...)" autocomplete="off" />
+                <button type="button" id="btn-gfx-filter-modified" class="gfx-filter-chip" aria-pressed="false" title="기본값에서 바뀐 설정만 모아 보기">변경됨 (0)</button>
+                <span id="gfx-search-count" class="gfx-search-count hidden"></span>
+                <button type="button" id="btn-gfx-search-clear" class="btn btn-ghost btn-xs hidden">지우기</button>
+              </div>
+              <div id="gfx-search-empty" class="empty-state hidden" style="margin-top: 8px">일치하는 그래픽 설정을 찾지 못했어요.</div>
+
+              <div id="gfx-pc-specs" class="gfx-specs-bar" aria-label="PC 사양">
+                <div class="gfx-spec-chip">
+                  <span class="gfx-spec-label">CPU</span>
+                  <span id="spec-cpu" class="gfx-spec-val" title="확인 중...">확인 중...</span>
+                </div>
+                <div class="gfx-spec-chip">
+                  <span class="gfx-spec-label">RAM</span>
+                  <span id="spec-ram" class="gfx-spec-val" title="확인 중...">확인 중...</span>
+                </div>
+                <div class="gfx-spec-chip">
+                  <span class="gfx-spec-label">GPU</span>
+                  <span id="spec-gpu" class="gfx-spec-val" title="확인 중...">확인 중...</span>
+                </div>
+              </div>
+            </article>
+
+            <!-- 서브탭 1: 디스플레이 · DLSS (세로 리스트 + [끄기|켜기]) -->
+            <div id="gfx-tab-display" class="gfx-subpanel active">
+              <article class="card">
+                <div class="gfx-rows">
+                  <div class="gfx-row">
+                    <div class="gfx-row-info"><div class="gfx-row-title">콘솔 프로파일</div><div class="gfx-row-desc">게임이 인식하는 Xbox 콘솔 사양이에요.</div></div>
+                    <div class="gfx-row-ctrl">
+                      <select id="gfx-console">
+                        <option value="series-s">Xbox Series S</option>
+                        <option value="series-x">Xbox Series X</option>
+                      </select>
+                    </div>
+                  </div>
+                  <div class="gfx-row">
+                    <div class="gfx-row-info"><div class="gfx-row-title">출력 해상도</div><div class="gfx-row-desc">게임 화면의 출력 해상도예요. 기본 메뉴 및 인게임 그래픽 탭의 해상도와 자동 동기화돼요.</div></div>
+                    <div class="gfx-row-ctrl">
+                      <select id="gfx-resolution">
+                        <option value="default">기본값 (자동)</option>
+                        <option value="3840x2400">3840×2400 (WQUXGA · 16:10)</option>
+                        <option value="3840x2160">3840×2160 (4K UHD)</option>
+                        <option value="3440x1440">3440×1440 (WQHD · 21:9)</option>
+                        <option value="2560x1600">2560×1600 (WQXGA · 16:10)</option>
+                        <option value="2560x1440">2560×1440 (QHD)</option>
+                        <option value="1920x1200">1920×1200 (WUXGA · 16:10)</option>
+                        <option value="1920x1080">1920×1080 (FHD)</option>
+                        <option value="1680x1050">1680×1050 (WSXGA+ · 16:10)</option>
+                        <option value="1664x936">1664×936 (16:9)</option>
+                        <option value="1280x800">1280×800 (WXGA · 16:10)</option>
+                        <option value="1280x720">1280×720 (HD)</option>
+                      </select>
+                    </div>
+                  </div>
+                  <div class="gfx-row">
+                    <div class="gfx-row-info"><div class="gfx-row-title">레이트레이싱</div><div class="gfx-row-desc">반사와 조명 추적 방식을 선택해요.</div></div>
+                    <div class="gfx-row-ctrl">
+                      <select id="gfx-rt">
+                        <option value="hardware">하드웨어</option>
+                        <option value="off">끄기</option>
+                      </select>
+                    </div>
+                  </div>
+                  <div class="gfx-row">
+                    <div class="gfx-row-info"><div class="gfx-row-title">DLSS 모델 프리셋</div><div class="gfx-row-desc">DLSS가 화면을 복원하는 모델 프리셋을 선택해요.</div></div>
+                    <div class="gfx-row-ctrl">
+                      <select id="gfx-dlssPreset">
+                        <option value="default">기본값 (K)</option>
+                        <option value="M">M</option>
+                        <option value="L">L</option>
+                        <option value="K">K</option>
+                        <option value="J">J</option>
+                        <option value="E">E</option>
+                        <option value="D">D</option>
+                        <option value="C">C</option>
+                        <option value="B">B</option>
+                        <option value="A">A</option>
+                      </select>
+                    </div>
+                  </div>
+                  <div class="gfx-row">
+                    <div class="gfx-row-info"><div class="gfx-row-title">DLSS INT8 가속 (RTX 20/30)</div><div class="gfx-row-desc">RTX 20/30 시리즈에서 DLSS 속도를 높여요. 활성 시 프레임 생성 언락커 대신 적용돼요.</div></div>
+                    <div class="gfx-row-ctrl">
+                      <select id="gfx-dlssInt8">
+                        <option value="off">끄기 (기본 FP16)</option>
+                        <option value="auto-precision">자동 · 정밀도 (INT8)</option>
+                        <option value="auto-performance">자동 · 성능 (INT8 2:4)</option>
+                        <option value="m-int8">프리셋 M · 정밀도 (INT8)</option>
+                        <option value="m-perf">프리셋 M · 성능 (INT8 2:4)</option>
+                        <option value="l-int8">프리셋 L · 정밀도 (INT8)</option>
+                        <option value="l-perf">프리셋 L · 성능 (INT8 2:4)</option>
+                      </select>
+                    </div>
+                  </div>
+                  <div class="gfx-row">
+                    <div class="gfx-row-info"><div class="gfx-row-title">게임 언어</div><div class="gfx-row-desc">게임 내부 텍스트와 자막 언어를 선택해요.</div></div>
+                    <div class="gfx-row-ctrl">
+                      <select id="gfx-gameLanguage">
+                        <option value="auto">시스템 기본값 (자동)</option>
+                        <option value="ko-KR">한국어</option>
+                        <option value="en-US">English</option>
+                        <option value="fr-FR">Français</option>
+                        <option value="de-DE">Deutsch</option>
+                        <option value="it-IT">Italiano</option>
+                        <option value="es-ES">Español (España)</option>
+                        <option value="es-MX">Español (Latinoamérica)</option>
+                        <option value="pt-BR">Português (Brasil)</option>
+                        <option value="pt-PT">Português (Portugal)</option>
+                        <option value="ru-RU">Русский</option>
+                        <option value="pl-PL">Polski</option>
+                        <option value="zh-CN">简体中文</option>
+                        <option value="zh-TW">繁體中文</option>
+                      </select>
+                    </div>
+                  </div>
+                  <div class="gfx-row">
+                    <div class="gfx-row-info"><div class="gfx-row-title">울트라와이드</div><div class="gfx-row-desc">21:9 · 32:9 모니터 비율과 HUD를 맞춰요.</div></div>
+                    <div class="gfx-row-ctrl"><div class="seg-toggle" data-seg-bool="ultrawide"><button type="button" class="seg-btn" data-val="false">끄기</button><button type="button" class="seg-btn" data-val="true">켜기</button></div></div>
+                  </div>
+                  <div class="gfx-row">
+                    <div class="gfx-row-info"><div class="gfx-row-title">수직동기화 (VSync)</div><div class="gfx-row-desc">화면 찢어짐을 줄이지만 입력 지연이 늘 수 있어요.</div></div>
+                    <div class="gfx-row-ctrl"><div class="seg-toggle" data-seg-bool="vsync"><button type="button" class="seg-btn" data-val="false">끄기</button><button type="button" class="seg-btn" data-val="true">켜기</button></div></div>
+                  </div>
+                  <div class="gfx-row">
+                    <div class="gfx-row-info"><div class="gfx-row-title">티어링 허용</div><div class="gfx-row-desc">VSync를 껐을 때 프레임 제한을 풀어요.</div></div>
+                    <div class="gfx-row-ctrl"><div class="seg-toggle" data-seg-bool="allowTearing"><button type="button" class="seg-btn" data-val="false">끄기</button><button type="button" class="seg-btn" data-val="true">켜기</button></div></div>
+                  </div>
+                  <div class="gfx-row">
+                    <div class="gfx-row-info"><div class="gfx-row-title">인트로 건너뛰기</div><div class="gfx-row-desc">시작 로고 화면을 생략해요.</div></div>
+                    <div class="gfx-row-ctrl"><div class="seg-toggle" data-seg-bool="skipIntro"><button type="button" class="seg-btn" data-val="false">끄기</button><button type="button" class="seg-btn" data-val="true">켜기</button></div></div>
+                  </div>
+                  <div class="gfx-row">
+                    <div class="gfx-row-info"><div class="gfx-row-title">MFG Unlocker 사용</div><div class="gfx-row-desc">멀티 프레임 생성 플러그인을 활성화해요.</div></div>
+                    <div class="gfx-row-ctrl"><div class="seg-toggle" data-seg-bool="useMfgUnlocker"><button type="button" class="seg-btn" data-val="false">끄기</button><button type="button" class="seg-btn" data-val="true">켜기</button></div></div>
+                  </div>
+                  <div class="gfx-row">
+                    <div class="gfx-row-info"><div class="gfx-row-title">성능 오버레이</div><div class="gfx-row-desc">게임 화면에 프레임·성능 정보를 표시해요.</div></div>
+                    <div class="gfx-row-ctrl"><div class="seg-toggle" data-seg-bool="perfOverlay"><button type="button" class="seg-btn" data-val="false">끄기</button><button type="button" class="seg-btn" data-val="true">켜기</button></div></div>
+                  </div>
+                  <div class="gfx-row">
+                    <div class="gfx-row-info"><div class="gfx-row-title">인게임 오버레이 테마 (F9 · F10)</div><div class="gfx-row-desc">VODKA 인게임 성능·설정 오버레이의 색상 프리셋이에요.</div></div>
+                    <div class="gfx-row-ctrl">
+                      <select id="gfx-overlay-theme">
+                        <option value="ember">Ember (기본)</option>
+                        <option value="carbon">Carbon</option>
+                        <option value="ice">Ice</option>
+                        <option value="sage">Sage</option>
+                        <option value="midnight">Midnight</option>
+                        <option value="ink">Ink</option>
+                      </select>
+                    </div>
+                  </div>
+                  <div class="gfx-row">
+                    <div class="gfx-row-info"><div class="gfx-row-title">NVIDIA 드라이버 프로필</div><div class="gfx-row-desc">VODKA 권장 NVIDIA 드라이버 프로필(vodka.exe nvprofile)을 적용해요.</div></div>
+                    <div class="gfx-row-ctrl">
+                      <button type="button" id="btn-apply-nvprofile" class="btn btn-soft btn-sm">NVIDIA 프로필 적용</button>
+                    </div>
+                  </div>
+                </div>
+              </article>
+
+              <!-- 프레임 생성 고급: XeSS (XeMFG) 단독 배수 해제(2×~6×) & Dynamic 목표 FPS -->
+              <article id="gfx-mfg-advanced-card" class="card" style="margin-top: 14px">
+                <div class="section-header">
+                  <div>
+                    <h3 class="section-title" style="margin: 0">XeSS (XeMFG) 단독 배수 해제 &amp; Dynamic 목표 FPS</h3>
+                    <p class="subtext">OptiScaler 없이 XeSS 프레임 생성에서 2×~6× 배수 해제 및 목표 FPS 동적 배수 조절을 사용해요. (<code>RTXMFG-Universal.json</code>)</p>
+                  </div>
+                  <div class="mfg-status-strip">
+                    <span id="gfx-xemfg-status-badge" class="mfg-status-badge">상태 확인 중...</span>
+                    <button type="button" id="btn-gfx-xemfg-prepare" class="btn btn-soft btn-sm">XeMFG 런타임 자동 준비</button>
+                  </div>
+                </div>
+
+                <div class="gfx-rows">
+                  <div class="gfx-row">
+                    <div class="gfx-row-info">
+                      <div class="gfx-row-title">XeMFG 단독 배수 해제 (OptiScaler 불필요)</div>
+                      <div class="gfx-row-desc">내장 <code>LARP_XESS_FG</code> 2× 제한을 우회하고 Intel XeSS 3.0.2(<code>RTXMFG-XeSS</code>)와 MFG-Unlocker를 단독 구동해 NVIDIA·AMD·Intel 모든 GPU에서 2×~6×를 해제해요.</div>
+                    </div>
+                    <div class="gfx-row-ctrl">
+                      <label class="switch-wrap">
+                        <input id="chk-xemfg-standalone" type="checkbox" />
+                        <span class="switch-label">사용</span>
+                      </label>
+                    </div>
+                  </div>
+
+                  <div class="gfx-row">
+                    <div class="gfx-row-info">
+                      <div class="gfx-row-title">XeMFG 최대 / 고정 배수</div>
+                      <div class="gfx-row-desc">고정 모드에서는 선택한 배수로 동작하고, Dynamic 모드에서는 최대 도달 상한 배수로 동작해요.</div>
+                    </div>
+                    <div class="gfx-row-ctrl">
+                      <select id="sel-xemfg-frames">
+                        <option value="2">2×</option>
+                        <option value="3">3×</option>
+                        <option value="4">4×</option>
+                        <option value="5">5×</option>
+                        <option value="6">6× (최대)</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  <div class="gfx-row">
+                    <div class="gfx-row-info">
+                      <div class="gfx-row-title">XeMFG Dynamic 목표 FPS</div>
+                      <div class="gfx-row-desc">목표 FPS(<code>0</code> = 모니터 주사율 자동)에 맞춰 1×~상한 배수 사이를 매 프레임 자동 조절해요. (스왑체인 테이크오버 자동 적용)</div>
+                    </div>
+                    <div class="gfx-row-ctrl mfg-inline-controls">
+                      <label class="switch-wrap">
+                        <input id="chk-xemfg-dynamic" type="checkbox" />
+                        <span class="switch-label">Dynamic</span>
+                      </label>
+                      <input type="number" id="inp-xemfg-target-fps" class="mfg-fps-input" min="0" max="360" step="1" placeholder="0 (자동)" aria-label="XeMFG 목표 FPS" />
+                      <select id="sel-xemfg-rounding" aria-label="XeMFG 배수 반올림 방식">
+                        <option value="0">가장 가까운 배수</option>
+                        <option value="1">목표 도달 최소</option>
+                        <option value="2">목표 이하 최대</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  <div class="gfx-row">
+                    <div class="gfx-row-info">
+                      <div class="gfx-row-title">XeMFG Dynamic 세부 옵션</div>
+                      <div class="gfx-row-desc">기본 프레임이 충분할 때 1×로 자동 해제하거나, 목표 FPS를 최대 프레임 상한 캡으로 함께 사용할 수 있어요.</div>
+                    </div>
+                    <div class="gfx-row-ctrl mfg-flag-group">
+                      <label class="chk-pill"><input id="chk-xemfg-allow1x" type="checkbox" checked /><span>1× 자동 해제 허용</span></label>
+                      <label class="chk-pill"><input id="chk-xemfg-cap" type="checkbox" /><span>목표 FPS 상한 캡</span></label>
+                    </div>
+                  </div>
+                </div>
+                <p class="mfg-arch-note" style="margin-top: 10px">참고: 5×~6× 배수 및 Dynamic 목표 FPS는 <strong>XeSS (XeMFG 단독 모드)</strong> 전용입니다. DLSS는 최대 4×, AMD FSR은 기본 2×(Radeon 최대 4×)로 동작합니다.</p>
+              </article>
+            </div>
+
+            <!-- 서브탭 2: 인게임 그래픽 ([picture]) -->
+            <div id="gfx-tab-ingame" class="gfx-subpanel" hidden>
+              <article class="card">
+                <div id="gfx-ini-container" class="gfx-rows"></div>
+              </article>
+            </div>
+
+            <!-- 서브탭 3: 실험적 그래픽 설정 ([untested]) -->
+            <div id="gfx-tab-experimental" class="gfx-subpanel" hidden>
+              <article class="card">
+                <div id="exp-guard-banner" class="exp-guard-banner">
+                  <div>
+                    <strong>실험적 엔진 설정 (주의)</strong>
+                    <p class="subtext" style="margin: 2px 0 0">잘못 변경하면 화면 깨짐이나 크래시가 발생할 수 있어요. 필요할 때만 잠금을 해제해 조절하세요.</p>
+                  </div>
+                  <label class="switch-wrap">
+                    <input id="chk-exp-unlock" type="checkbox" />
+                    <span class="switch-label">잠금 해제</span>
+                  </label>
+                </div>
+                <div id="gfx-exp-container" class="gfx-rows exp-locked"></div>
+              </article>
+            </div>
+
+            <!-- 서브탭 4: VRAM · 고급 · 컨트롤러 -->
+            <div id="gfx-tab-advanced" class="gfx-subpanel" hidden>
+              <article class="card">
+                <div class="gfx-rows">
+                  <div class="gfx-row"><div class="gfx-row-info"><div class="gfx-row-title">스트림 예산 (MB)</div><div class="gfx-row-desc">비워두면 자동 계산해요.</div></div><div class="gfx-row-ctrl"><input id="gfx-streamBudget" type="number" placeholder="자동" /></div></div>
+                  <div class="gfx-row"><div class="gfx-row-info"><div class="gfx-row-title">카드 예산 (MB)</div><div class="gfx-row-desc">GPU VRAM 사용 상한이에요.</div></div><div class="gfx-row-ctrl"><input id="gfx-cardBudget" type="number" placeholder="자동" /></div></div>
+                  <div class="gfx-row"><div class="gfx-row-info"><div class="gfx-row-title">유지 밉맵 (MB)</div><div class="gfx-row-desc">메모리에 상주시킬 텍스처 밉맵 용량이에요.</div></div><div class="gfx-row-ctrl"><input id="gfx-keptMipsMb" type="number" placeholder="자동" /></div></div>
+                  <div class="gfx-row"><div class="gfx-row-info"><div class="gfx-row-title">밉 바이어스</div><div class="gfx-row-desc">텍스처 선명도 오프셋이에요.</div></div><div class="gfx-row-ctrl"><input id="gfx-mipBias" type="number" step="0.1" placeholder="자동" /></div></div>
+                  <div class="gfx-row"><div class="gfx-row-info"><div class="gfx-row-title">서브렌더 워커 수</div><div class="gfx-row-desc">렌더링에 사용할 CPU 스레드 개수(5~8)예요.</div></div><div class="gfx-row-ctrl"><input id="gfx-subrenderWorkers" type="number" min="5" max="8" placeholder="8" /></div></div>
+                  <div class="gfx-row"><div class="gfx-row-info"><div class="gfx-row-title">DirectStorage 캐시 (GB)</div><div class="gfx-row-desc">디스크 캐시 최대 용량이에요.</div></div><div class="gfx-row-ctrl"><input id="gfx-dstorageCacheGb" type="number" placeholder="자동" /></div></div>
+                  <div class="gfx-row"><div class="gfx-row-info"><div class="gfx-row-title">셰이더 준비 모드</div><div class="gfx-row-desc">전체(가장 많은 사전 컴파일), 균형(플레이 기록 기반), 빠름(시간 단축).</div></div><div class="gfx-row-ctrl"><select id="gfx-prepareMode"><option value="full">전체 (Full · 권장)</option><option value="balanced">균형 (Balanced)</option><option value="fast">빠름 (Fast)</option></select></div></div>
+                  <div class="gfx-row"><div class="gfx-row-info"><div class="gfx-row-title">PlayStation 입력 방식</div><div class="gfx-row-desc">DualSense가 반응하지 않을 때 SDL로 전환해 보세요.</div></div><div class="gfx-row-ctrl"><select id="gfx-dsInput"><option value="auto">자동</option><option value="native">네이티브 입력</option><option value="sdl">SDL</option></select></div></div>
+                  <div class="gfx-row"><div class="gfx-row-info"><div class="gfx-row-title">DualSense 트리거 강도</div><div class="gfx-row-desc">적응형 트리거 저항 세기를 조절해요.</div></div><div class="gfx-row-ctrl"><select id="gfx-dsTriggerStrength"><option value="strong">강함 (PS5)</option><option value="medium">중간</option><option value="weak">약함</option><option value="off">끄기</option></select></div></div>
+                  <div class="gfx-row"><div class="gfx-row-info"><div class="gfx-row-title">DualSense 라이트바</div><div class="gfx-row-desc">컨트롤러 LED 동작 및 색상이에요.</div></div><div class="gfx-row-ctrl"><select id="gfx-dsLightbar"><option value="dynamic">다이나믹 (게임 연동)</option><option value="off">끄기</option><option value="blue">파랑 (Blue)</option><option value="red">빨강 (Red)</option><option value="amber">호박색 (Amber)</option><option value="magenta">마젠타 (Magenta)</option><option value="white">화이트 (White)</option></select></div></div>
+                  <div class="gfx-row"><div class="gfx-row-info"><div class="gfx-row-title">MFG Unlocker 경로</div><div class="gfx-row-desc">비워두면 기본 내장 경로를 사용해요.</div></div><div class="gfx-row-ctrl"><input id="gfx-mfgUnlocker" type="text" placeholder="기본값" /></div></div>
+                  <div class="gfx-row"><div class="gfx-row-info"><div class="gfx-row-title">얼티밋 에디션</div><div class="gfx-row-desc">추가 콘텐츠 라이선스를 활성화해요.</div></div><div class="gfx-row-ctrl"><div class="seg-toggle" data-seg-bool="ultimateEdition"><button type="button" class="seg-btn" data-val="false">끄기</button><button type="button" class="seg-btn" data-val="true">켜기</button></div></div></div>
+                  <div class="gfx-row"><div class="gfx-row-info"><div class="gfx-row-title">바이스시티 팩</div><div class="gfx-row-desc">바이스시티 보너스 팩을 활성화해요.</div></div><div class="gfx-row-ctrl"><div class="seg-toggle" data-seg-bool="viceCityPack"><button type="button" class="seg-btn" data-val="false">끄기</button><button type="button" class="seg-btn" data-val="true">켜기</button></div></div></div>
+                  <div class="gfx-row"><div class="gfx-row-info"><div class="gfx-row-title">지연 파이프라인</div><div class="gfx-row-desc">초기 로딩을 줄이는 대신 첫 프레임에 버벅일 수 있어요.</div></div><div class="gfx-row-ctrl"><div class="seg-toggle" data-seg-bool="lazyPipelines"><button type="button" class="seg-btn" data-val="false">끄기</button><button type="button" class="seg-btn" data-val="true">켜기</button></div></div></div>
+                  <div class="gfx-row"><div class="gfx-row-info"><div class="gfx-row-title">파이프라인 배너 숨기기</div><div class="gfx-row-desc">셰이더 컴파일 안내 배너를 숨겨요.</div></div><div class="gfx-row-ctrl"><div class="seg-toggle" data-seg-bool="hidePipelineBanner"><button type="button" class="seg-btn" data-val="false">끄기</button><button type="button" class="seg-btn" data-val="true">켜기</button></div></div></div>
+                  <div class="gfx-row"><div class="gfx-row-info"><div class="gfx-row-title">실행 시 자동 최소화</div><div class="gfx-row-desc">게임 실행 직후 런처를 내려요.</div></div><div class="gfx-row-ctrl"><div class="seg-toggle" data-seg-bool="autoMinimize"><button type="button" class="seg-btn" data-val="false">끄기</button><button type="button" class="seg-btn" data-val="true">켜기</button></div></div></div>
+                  <div class="gfx-row"><div class="gfx-row-info"><div class="gfx-row-title">비동기 컴퓨트</div><div class="gfx-row-desc">GPU 비동기 컴퓨트 큐로 성능을 높여요. 드라이버 크래시 시 끄세요.</div></div><div class="gfx-row-ctrl"><div class="seg-toggle" data-seg-bool="asyncCompute"><button type="button" class="seg-btn" data-val="false">끄기</button><button type="button" class="seg-btn" data-val="true">켜기</button></div></div></div>
+                  <div class="gfx-row"><div class="gfx-row-info"><div class="gfx-row-title">날씨 수정</div><div class="gfx-row-desc">동적 날씨가 멈출 때 보정을 적용해요.</div></div><div class="gfx-row-ctrl"><div class="seg-toggle" data-seg-bool="weatherFix"><button type="button" class="seg-btn" data-val="false">끄기</button><button type="button" class="seg-btn" data-val="true">켜기</button></div></div></div>
+                  <div class="gfx-row"><div class="gfx-row-info"><div class="gfx-row-title">GPU 크래시 상세 진단</div><div class="gfx-row-desc">GPU 크래시 발생 시 launcher.log에 상세 정보를 기록해요. (성능이 약간 줄 수 있음)</div></div><div class="gfx-row-ctrl"><div class="seg-toggle" data-seg-bool="gpuCrashDiagnostics"><button type="button" class="seg-btn" data-val="false">끄기</button><button type="button" class="seg-btn" data-val="true">켜기</button></div></div></div>
+                  <div class="gfx-row"><div class="gfx-row-info"><div class="gfx-row-title">네이티브 모드 비활성화</div><div class="gfx-row-desc">안전 모드처럼 네이티브 DLL 모드를 불러오지 않고 실행해요.</div></div><div class="gfx-row-ctrl"><div class="seg-toggle" data-seg-bool="disableNativeMods"><button type="button" class="seg-btn" data-val="false">끄기</button><button type="button" class="seg-btn" data-val="true">켜기</button></div></div></div>
+                  <div class="gfx-row"><div class="gfx-row-info"><div class="gfx-row-title">DualSense 트리거</div><div class="gfx-row-desc">적응형 트리거 효과를 켜거나 꺼요.</div></div><div class="gfx-row-ctrl"><div class="seg-toggle" data-seg-bool="dsTriggers"><button type="button" class="seg-btn" data-val="false">끄기</button><button type="button" class="seg-btn" data-val="true">켜기</button></div></div></div>
+                  <div class="gfx-row"><div class="gfx-row-info"><div class="gfx-row-title">DualSense 햅틱</div><div class="gfx-row-desc">USB 연결 시 정밀 진동 햅틱 피드백을 켜거나 꺼요.</div></div><div class="gfx-row-ctrl"><div class="seg-toggle" data-seg-bool="dsHaptics"><button type="button" class="seg-btn" data-val="false">끄기</button><button type="button" class="seg-btn" data-val="true">켜기</button></div></div></div>
+                </div>
+              </article>
+            </div>
+          </section>
+
+          <!-- 통합 탭: 모드 · 런타임 (필수 코어 / 한국어 자막 / 모드 관리 / 런타임 DLL) -->
+          <section id="panel-mods" class="tab-panel" role="tabpanel">
+            <div class="subtab-bar" data-subtab-group="mods" role="tablist" aria-label="모드 및 런타임 분류">
+              <button type="button" class="subtab-btn active" data-subtab="core" role="tab" aria-selected="true">필수 코어</button>
+              <button type="button" class="subtab-btn" data-subtab="kor-sub" role="tab" aria-selected="false">한국어 자막</button>
+              <button type="button" class="subtab-btn" data-subtab="manage" role="tab" aria-selected="false">모드 관리</button>
+              <button type="button" class="subtab-btn" data-subtab="runtimes" role="tab" aria-selected="false">런타임 DLL</button>
+            </div>
+
+            <!-- 서브패널 1: 필수 코어 (원클릭 설치 + 구성요소 제어 + 버전 확인 SSOT) -->
+            <div class="subpanel active" data-subtab-group="mods" data-subtab="core">
+              <article class="card cta-card">
+                <div class="cta-header">
+                  <h2 id="install-headline" class="headline">필수 구성요소를 한 번에 설치할 수 있어요</h2>
+                  <p id="install-sub" class="subtext">선택한 VODKA 폴더에 맞춰 필요한 파일만 깔끔하게 배치해요.</p>
+                </div>
+
+                <div class="chip-grid">
+                  <div id="chip-menyoo" class="status-chip">
+                    <div class="chip-top">
+                      <span class="chip-name">Menyoo DX12</span>
+                      <span class="status-pill">확인 중</span>
+                    </div>
+                    <span id="ver-menyoo" class="chip-ver num">-</span>
+                    <button type="button" id="btn-inst-menyoo" class="btn btn-soft btn-xs chip-action">개별 설치</button>
+                  </div>
+
+                  <div id="chip-opti" class="status-chip">
+                    <div class="chip-top">
+                      <span class="chip-name">OptiScaler</span>
+                      <span class="status-pill">확인 중</span>
+                    </div>
+                    <span id="ver-opti" class="chip-ver num">-</span>
+                    <button type="button" id="btn-inst-opti" class="btn btn-soft btn-xs chip-action">개별 설치</button>
+                  </div>
+
+                  <div id="chip-mfg" class="status-chip">
+                    <div class="chip-top">
+                      <span class="chip-name">MFG Unlocker</span>
+                      <span class="status-pill">확인 중</span>
+                    </div>
+                    <span id="ver-mfg" class="chip-ver num">-</span>
+                    <button type="button" id="btn-inst-mfg" class="btn btn-soft btn-xs chip-action">개별 설치</button>
+                  </div>
+                </div>
+
+                <button type="button" id="btn-install-all" class="btn btn-primary btn-full">
+                  원클릭으로 한 번에 설치하기
+                </button>
+              </article>
+
+              <article class="card detail-card">
+                <h3 class="section-title">설치된 구성요소 제어</h3>
+                <ul class="component-list">
+                  <li class="component-row ctrl-row">
+                    <div>
+                      <div class="component-name">Menyoo DX12</div>
+                      <div id="ctrl-menyoo-sub" class="component-sub">인게임 트레이너 활성 · 언어 설정</div>
+                    </div>
+                    <div class="inline-actions wrap">
+                      <button type="button" id="btn-toggle-menyoo" class="btn btn-soft btn-sm">끄기</button>
+                      <button type="button" id="btn-lang-menyoo" class="btn btn-soft btn-sm">한국어</button>
+                      <button type="button" id="btn-cfg-menyoo" class="btn btn-ghost btn-sm">설정</button>
+                      <button type="button" id="btn-rm-menyoo" class="btn btn-danger-soft btn-sm">제거</button>
+                    </div>
+                  </li>
+                  <li class="component-row ctrl-row">
+                    <div>
+                      <div class="component-name">OptiScaler</div>
+                      <div id="ctrl-opti-sub" class="component-sub">오버레이 메뉴 · ASI 플러그인 로드</div>
+                    </div>
+                    <div class="inline-actions wrap">
+                      <button type="button" id="btn-toggle-opti" class="btn btn-soft btn-sm">끄기</button>
+                      <button type="button" id="btn-opti-overlay" class="btn btn-soft btn-sm">오버레이</button>
+                      <button type="button" id="btn-opti-asi" class="btn btn-soft btn-sm">ASI 로드</button>
+                      <button type="button" id="btn-cfg-opti" class="btn btn-ghost btn-sm">설정</button>
+                      <button type="button" id="btn-rm-opti" class="btn btn-danger-soft btn-sm">제거</button>
+                    </div>
+                  </li>
+                  <li class="component-row ctrl-row">
+                    <div>
+                      <div class="component-name">MFG Unlocker</div>
+                      <div id="ctrl-mfg-sub" class="component-sub">멀티 프레임 생성 플러그인</div>
+                    </div>
+                    <div class="inline-actions wrap">
+                      <button type="button" id="btn-toggle-mfg" class="btn btn-soft btn-sm">끄기</button>
+                      <button type="button" id="btn-open-plugins" class="btn btn-ghost btn-sm">폴더</button>
+                      <button type="button" id="btn-rm-mfg" class="btn btn-danger-soft btn-sm">제거</button>
+                    </div>
+                  </li>
+                </ul>
+              </article>
+
+              <article class="card mod-list-card">
+                <div class="section-header">
+                  <h3 class="section-title" style="margin: 0">핵심 구성요소 최신 버전 확인 · 업데이트</h3>
+                  <button type="button" id="btn-check-core-mods" class="btn btn-soft btn-sm">최신 버전 확인</button>
+                </div>
+                <div id="core-mod-list" class="mod-list">
+                  <div class="empty-state">활성화된 Menyoo DX12 / MFG Unlocker 업데이트 상태가 여기에 표시돼요.</div>
+                </div>
+              </article>
+            </div>
+
+            <!-- 서브패널 2: 한국어 음성 자막 (Veyra RadioSub + GTA6-Kor-Sub + ReShade) -->
+            <div class="subpanel" data-subtab-group="mods" data-subtab="kor-sub" hidden>
+              <article id="veyra-card" class="card">
+                <div class="section-header">
+                  <div>
+                    <h3 class="section-title" style="margin: 0">한국어 음성 자막 (Veyra RadioSub + GTA6-Kor-Sub)</h3>
+                    <p class="subtext">Veyra 2.2.5 RadioSub 판 + 한국어 DB + GTA6-Kor-Sub(kosub.addon64)를 설치하며, OptiScaler 공식 <code>LoadReshade=true</code> 방식으로 크래시 없이 루트 애드온을 인식해요.</p>
+                  </div>
+                  <button type="button" id="btn-veyra-refresh" class="btn btn-ghost btn-sm">새로고침</button>
+                </div>
+
+                <div id="veyra-status-box" class="veyra-status-box">
+                  <div class="veyra-status-row">
+                    <span class="veyra-status-label">Veyra RadioSub</span>
+                    <span id="veyra-chip-app" class="veyra-chip" data-state="unknown">확인 중...</span>
+                  </div>
+                  <div class="veyra-status-row">
+                    <span class="veyra-status-label">한국어 DB · 경찰 데이터</span>
+                    <span id="veyra-chip-db" class="veyra-chip" data-state="unknown">확인 중...</span>
+                  </div>
+                  <div class="veyra-status-row">
+                    <span class="veyra-status-label">ReShade · kosub 애드온</span>
+                    <span id="veyra-chip-reshade" class="veyra-chip" data-state="unknown">확인 중...</span>
+                  </div>
+                  <div class="veyra-status-row veyra-status-row-compat">
+                    <span class="veyra-status-label">OptiScaler · Menyoo 공존</span>
+                    <span id="veyra-chip-compat" class="veyra-chip" data-state="unknown">확인 중...</span>
+                  </div>
+                </div>
+
+                <div class="veyra-channel-bar">
+                  <span class="veyra-channel-title">적용 자막 채널</span>
+                  <label class="veyra-check"><input id="veyra-ch-npc" type="checkbox" checked /><span>NPC 대화</span></label>
+                  <label class="veyra-check"><input id="veyra-ch-police" type="checkbox" checked /><span>경찰 무전 + HUD</span></label>
+                  <label class="veyra-check"><input id="veyra-ch-radio" type="checkbox" /><span>라디오</span></label>
+                  <label class="veyra-check"><input id="veyra-ch-music" type="checkbox" /><span>음악 가사</span></label>
+                </div>
+
+                <div id="veyra-progress-box" class="shader-progress-box hidden">
+                  <div class="shader-progress-head">
+                    <span id="veyra-progress-label" class="shader-progress-label">Veyra 다운로드 준비 중...</span>
+                    <span id="veyra-progress-pct" class="shader-progress-pct">0%</span>
+                  </div>
+                  <div class="shader-progress-track">
+                    <div id="veyra-progress-fill" class="shader-progress-fill" style="width: 0%"></div>
+                  </div>
+                </div>
+
+                <div class="veyra-controls-grid">
+                  <div class="veyra-inline-row">
+                    <select id="veyra-vendor" class="input-field" style="width: 210px; height: 34px; font-size: 12.5px">
+                      <option value="NVIDIA" selected>NVIDIA GPU (RadioSub 판)</option>
+                      <option value="AMD">AMD GPU (RadioSub 판)</option>
+                    </select>
+                    <button type="button" id="btn-veyra-install" class="btn btn-primary btn-sm">1. Veyra 2.2.5 RadioSub 자동 설치</button>
+                  </div>
+
+                  <div class="veyra-inline-row">
+                    <button type="button" id="btn-veyra-install-db-file" class="btn btn-soft btn-sm">2. DB 파일 적용 (ZIP/DB)</button>
+                    <button type="button" id="btn-veyra-install-db-dir" class="btn btn-soft btn-sm">폴더로 적용</button>
+                    <button type="button" id="btn-veyra-prepare-police" class="btn btn-soft btn-sm">경찰 데이터 풀기 (약 5GB)</button>
+                  </div>
+
+                  <div class="veyra-inline-row">
+                    <button type="button" id="btn-veyra-install-reshade-file" class="btn btn-soft btn-sm">3. GTA6-Kor-Sub / ReShade 설치 (ZIP)</button>
+                    <button type="button" id="btn-veyra-install-reshade-dir" class="btn btn-soft btn-sm">폴더로 설치</button>
+                  </div>
+
+                  <div class="veyra-footer-actions">
+                    <div class="inline-actions wrap">
+                      <button type="button" id="btn-veyra-toggle-reshade" class="btn btn-soft btn-sm">ReShade 켜기/끄기</button>
+                      <button type="button" id="btn-veyra-fix-compat" class="btn btn-soft btn-sm">OptiScaler 공존 자동 수정</button>
+                    </div>
+                    <button type="button" id="btn-veyra-launch" class="btn btn-primary btn-sm">Veyra 자막기 실행</button>
+                  </div>
+                </div>
+              </article>
+            </div>
+
+            <!-- 서브패널 3: 모드 관리 (GitHub + VISE + 네이티브 + 기존 자동감지) -->
+            <div class="subpanel" data-subtab-group="mods" data-subtab="manage" hidden>
+              <article class="card mod-add-card">
+                <div class="cta-header">
+                  <h2 class="headline">GitHub 링크로 모드를 추가해 볼까요?</h2>
+                  <p class="subtext">링크만 넣으면 최신 릴리스를 자동으로 설치하고 업데이트·제거까지 한 번에 관리해요.</p>
+                </div>
+                <div class="form-grid">
+                  <input type="text" id="mod-url-input" class="input-field input-span-2" placeholder="https://github.com/owner/repo" />
+                  <input type="text" id="mod-name-input" class="input-field" placeholder="표시 이름 (비워두면 자동)" />
+                  <input type="text" id="mod-desc-input" class="input-field" placeholder="직접 남길 설명 메모 (선택)" />
+                </div>
+                <button type="button" id="btn-add-mod" class="btn btn-primary btn-full">모드 추가하고 설치하기</button>
+              </article>
+
+              <article class="card mod-list-card">
+                <div class="section-header">
+                  <h3 class="section-title" style="margin: 0">내가 추가한 모드</h3>
+                  <button type="button" id="btn-check-mods" class="btn btn-soft btn-sm">모드 업데이트 확인</button>
+                </div>
+                <div id="mod-list" class="mod-list">
+                  <div class="empty-state">아직 추가한 모드가 없어요. 위에서 GitHub 링크를 넣어 보세요.</div>
+                </div>
+              </article>
+
+              <article class="card mod-list-card">
+                <div class="section-header">
+                  <h3 class="section-title" style="margin: 0">VISE 모드 로더 · 플러그인 · 스크립트</h3>
+                  <div class="inline-actions">
+                    <button type="button" id="btn-refresh-vise" class="btn btn-soft btn-sm">새로고침</button>
+                    <button type="button" id="btn-toggle-vise-master" class="btn btn-soft btn-sm hidden">VISE 끄기</button>
+                  </div>
+                </div>
+                <p class="subtext" style="margin: 0 0 10px">VISE 로더와 plugins / scripts 하위 항목을 개별적으로 켜고 끌 수 있어요.</p>
+                <div id="vise-item-list" class="mod-list">
+                  <div class="empty-state">새로고침을 눌러 VISE 설치 여부를 확인해요.</div>
+                </div>
+              </article>
+
+              <article class="card mod-list-card">
+                <div class="section-header">
+                  <h3 class="section-title" style="margin: 0">네이티브 모드 (vodka-0.7.0 mods\)</h3>
+                  <button type="button" id="btn-scan-native" class="btn btn-soft btn-sm">다시 스캔</button>
+                </div>
+                <p class="subtext" style="margin: 0 0 10px">vodka.exe 옆 mods 폴더의 .dll / .asi 파일과 ViceHook 호스트 여부를 감지해요.</p>
+                <div id="native-mod-list" class="mod-list">
+                  <div class="empty-state">감지된 네이티브 모드가 없어요.</div>
+                </div>
+              </article>
+
+              <article class="card mod-list-card">
+                <div class="section-header">
+                  <h3 class="section-title" style="margin: 0">기존에 설치된 모드 자동 감지</h3>
+                  <button type="button" id="btn-scan-mods" class="btn btn-soft btn-sm">다시 스캔</button>
+                </div>
+                <div id="detected-mod-list" class="mod-list">
+                  <div class="empty-state">OptiScaler/plugins, menyooStuff/scripts, mods 폴더의 기존 파일을 찾아요.</div>
+                </div>
+              </article>
+            </div>
+
+            <!-- 서브패널 4: 런타임 DLL -->
+            <div class="subpanel" data-subtab-group="mods" data-subtab="runtimes" hidden>
+              <article class="card">
+                <div class="section-header">
+                  <div>
+                    <h2 class="headline">필수 런타임 관리</h2>
+                    <p class="subtext">Direct3D 12, SDL3, DLSS, FSR, XeSS, Streamline, MFG 런타임 상태를 확인하고 바로 설치해요.</p>
+                  </div>
+                  <div class="inline-actions">
+                    <button type="button" id="btn-refresh-runtimes" class="btn btn-soft btn-sm">새로고침</button>
+                    <button type="button" id="btn-install-missing-runtimes" class="btn btn-primary btn-sm">누락 항목 모두 설치</button>
+                  </div>
+                </div>
+                <div id="runtime-list" class="mod-list">
+                  <div class="empty-state">런타임 상태를 불러오는 중이에요...</div>
+                </div>
+              </article>
+            </div>
+          </section>
+
+          <!-- 통합 탭: 진단 · 복구 (오류 진단·캐시 / PC 환경 점검 / 접이식 실시간 로그) -->
+          <section id="panel-diag" class="tab-panel" role="tabpanel">
+            <div class="subtab-bar" data-subtab-group="diag" role="tablist" aria-label="진단 및 복구 분류">
+              <button type="button" class="subtab-btn active" data-subtab="overview" role="tab" aria-selected="true">오류 진단 · 캐시</button>
+              <button type="button" class="subtab-btn" data-subtab="pccheck" role="tab" aria-selected="false">PC 환경 점검</button>
+              <button type="button" class="subtab-btn" data-subtab="logs" role="tab" aria-selected="false">실시간 로그</button>
+            </div>
+
+            <div class="subpanel active" data-subtab-group="diag" data-subtab="overview">
+              <div id="crash-banner" class="crash-banner hidden">
+                <div>
+                  <div id="crash-banner-title" style="font-weight: 700">최근 크래시 기록이 감지되었어요</div>
+                  <div id="crash-banner-desc" style="font-size: 12px">익명화 진단 번들을 생성해 원인 분석에 바로 첨부할 수 있어요.</div>
+                </div>
+                <div class="inline-actions">
+                  <button type="button" id="btn-diag-bundle-banner" class="btn btn-soft btn-sm">진단 번들 생성</button>
+                  <button type="button" id="btn-dismiss-crash" class="btn btn-ghost btn-sm" title="새 크래시가 생기기 전까지 숨기기">닫기</button>
+                </div>
+              </div>
+
+              <article class="card">
+                <div class="gfx-header">
+                  <div>
+                    <h2 id="diag-summary" class="headline">충돌 · 오류 원클릭 진단기</h2>
+                    <p class="subtext">오류 진단, 원클릭 자동 복구, 순정 안전 모드 실행, 익명화 진단 번들 생성을 한곳에서 해요.</p>
+                  </div>
+                  <div class="gfx-header-actions">
+                    <button type="button" id="btn-run-diag" class="btn btn-primary btn-sm">진단 실행</button>
+                    <button type="button" id="btn-auto-fix" class="btn btn-soft btn-sm">원클릭 자동 복구</button>
+                    <button type="button" id="btn-diag-bundle" class="btn btn-soft btn-sm">진단 번들 ZIP</button>
+                    <button type="button" id="btn-open-logs" class="btn btn-ghost btn-sm">로그 폴더</button>
+                  </div>
+                </div>
+                <div class="action-row" style="margin-top: 12px">
+                  <button type="button" id="btn-safe-mode" class="btn btn-soft" style="height: 40px">순정 안전 모드 실행 (모드 임시 우회)</button>
+                  <button type="button" id="btn-restore-safe" class="btn btn-primary hidden" style="height: 40px">안전 모드 해제 · 원래대로 복원</button>
+                </div>
+              </article>
+
+              <article class="card">
+                <div class="section-header">
+                  <h3 class="section-title" style="margin: 0">셰이더 · 파이프라인 캐시 관리</h3>
+                  <div class="inline-actions">
+                    <button type="button" id="btn-scan-cache" class="btn btn-soft btn-sm">용량 계산</button>
+                    <button type="button" id="btn-backup-cache" class="btn btn-soft btn-sm">캐시 백업</button>
+                    <button type="button" id="btn-clear-cache" class="btn btn-danger-soft btn-sm">선택 캐시 비우기</button>
+                  </div>
+                </div>
+                <div id="cache-grid" class="cache-grid">
+                  <div class="empty-state" style="grid-column: 1 / -1">셰이더·파이프라인 파일이 수십만 개일 수 있어 필요할 때만 [용량 계산] 버튼으로 확인해요.</div>
+                </div>
+              </article>
+
+              <article class="card">
+                <h3 class="section-title">핵심 항목 점검</h3>
+                <div id="diag-checks" class="mod-list">
+                  <div class="empty-state">진단 실행 버튼을 누르면 현재 상태를 점검해요.</div>
+                </div>
+              </article>
+
+              <article class="card">
+                <h3 class="section-title">로그 오류 요약</h3>
+                <div id="diag-logs" class="diag-logs">
+                  <div class="empty-state">아직 수집된 로그 오류가 없어요.</div>
+                </div>
+              </article>
+            </div>
+
+            <div class="subpanel" data-subtab-group="diag" data-subtab="pccheck" hidden>
+              <article class="card">
+                <div class="gfx-header">
+                  <div>
+                    <h2 class="headline">PC 설정 점검 및 자동 수정</h2>
+                    <p class="subtext">CPU(AVX2), GPU, 드라이버, 페이징 파일, HAGS 상태를 점검하고 원하는 항목만 확인 후 원클릭으로 수정할 수 있어요.</p>
+                  </div>
+                  <button type="button" id="btn-run-pccheck" class="btn btn-soft btn-sm">다시 점검</button>
+                </div>
+                <div id="pc-check-list" style="margin-top: 12px">
+                  <div class="empty-state">점검을 실행하면 GPU, 드라이버, VRAM 권장 설정, 페이징 파일, GPU 일정 예약 등을 확인해요.</div>
+                </div>
+              </article>
+            </div>
+
+            <div class="subpanel" data-subtab-group="diag" data-subtab="logs" hidden>
+              <article id="live-log-card" class="card">
+                <div class="section-header" style="margin-bottom: 10px">
+                  <div>
+                    <h3 class="section-title" style="margin: 0">실시간 프로세스 로그 (vodka.exe)</h3>
+                    <p class="subtext">오류 분석이나 커뮤니티 문의 시 로그를 복사해 첨부할 수 있어요.</p>
+                  </div>
+                  <div class="inline-actions">
+                    <button type="button" id="btn-copy-live-log" class="btn btn-soft btn-xs">로그 복사</button>
+                    <button type="button" id="btn-clear-live-log" class="btn btn-ghost btn-xs">지우기</button>
+                  </div>
+                </div>
+                <details class="diag-log-details" open>
+                  <summary class="diag-log-summary">vodka.exe 실시간 출력 스트림 펼치기 / 접기</summary>
+                  <pre id="live-log-pre" class="live-log-pre" style="margin: 0; border-radius: 0">게임 실행 시 실시간 로그가 여기에 표시돼요.</pre>
+                </details>
+              </article>
+            </div>
+          </section>
+
+          <!-- 탭: 키마 조작 (VODKA bindings.ini 1:1 + 내보내기/가져오기) -->
+          <section id="panel-kbm" class="tab-panel" role="tabpanel">
+            <article class="card">
+              <div class="gfx-header">
+                <div>
+                  <h3 class="section-title" style="margin: 0">VODKA 내장 키보드 / 마우스 조작</h3>
+                  <p class="subtext">bindings.ini 설정을 그대로 불러오거나 다른 사람과 공유할 수 있어요.</p>
+                </div>
+                <div class="gfx-header-actions">
+                  <button type="button" id="btn-kbm-export" class="btn btn-soft btn-sm">내보내기</button>
+                  <button type="button" id="btn-kbm-import" class="btn btn-primary btn-sm">가져오기</button>
+                </div>
+              </div>
+            </article>
+            <div id="kbm-root" class="mod-list"></div>
+          </section>
+
+          <!-- 탭: 세이브 -->
+          <section id="panel-save" class="tab-panel" role="tabpanel">
+            <article class="card save-status-card">
+              <div class="stats-grid">
+                <div class="stat-box">
+                  <span class="stat-label">세이브 파일</span>
+                  <strong class="stat-value"><span id="save-file-count" class="num">0</span>개</strong>
+                </div>
+                <div class="stat-box">
+                  <span class="stat-label">전체 용량</span>
+                  <strong id="save-total-size" class="stat-value num">0 KB</strong>
+                </div>
+                <div class="stat-box">
+                  <span class="stat-label">마지막 수정</span>
+                  <strong id="save-last-mod" class="stat-value num">-</strong>
+                </div>
+              </div>
+            </article>
+
+            <article class="card save-action-card">
+              <div class="cta-header">
+                <h2 class="headline">세이브를 안전하게 옮겨 보세요</h2>
+                <p class="subtext">압축 파일로 보관하거나 백업해 둔 세이브를 바로 적용할 수 있어요.</p>
+              </div>
+              <div class="action-row">
+                <button type="button" id="btn-export-save" class="btn btn-soft">세이브 내보내기</button>
+                <button type="button" id="btn-import-save" class="btn btn-primary">세이브 집어넣기</button>
+              </div>
+              <p class="safety-note">세이브를 집어넣기 전에 기존 파일은 자동으로 안전 백업되니 안심하고 진행해요.</p>
+            </article>
+
+            <article class="card">
+              <div class="section-header">
+                <div>
+                  <h3 class="section-title" style="margin: 0">외부 세이브 자동 탐색 및 가져오기</h3>
+                  <p class="subtext">기존 LarpCity·이전 VODKA 경로의 세이브를 자동으로 찾아 현재 데이터 폴더로 안전하게 가져와요.</p>
+                </div>
+                <div class="inline-actions">
+                  <button type="button" id="btn-scan-ext-saves" class="btn btn-soft btn-sm">자동 탐색</button>
+                  <button type="button" id="btn-pick-ext-save" class="btn btn-ghost btn-sm">폴더 직접 찾기</button>
+                </div>
+              </div>
+              <div id="ext-save-list" class="mod-list">
+                <div class="empty-state">[자동 탐색]을 누르면 PC에 있는 기존 세이브 경로를 찾아 표시해요.</div>
+              </div>
+            </article>
+
+            <article class="card">
+              <div class="section-header" style="margin-bottom: 0">
+                <div>
+                  <h3 class="section-title" style="margin: 0">VODKA 종료 시 자동 스냅샷 백업</h3>
+                  <p class="subtext">vodka.exe가 실행되었다가 종료되면 스냅샷 백업 폴더에 자동으로 저장해요 (핀 고정 제외 최근 10개 유지).</p>
+                </div>
+                <label class="switch-wrap">
+                  <input id="chk-auto-backup" type="checkbox" />
+                  <span class="switch-label">자동 백업</span>
+                </label>
+              </div>
+            </article>
+
+            <article class="card">
+              <div class="section-header">
+                <h3 class="section-title" style="margin: 0">스냅샷 백업 목록 · 핀 · 메모</h3>
+                <button type="button" id="btn-refresh-snaps" class="btn btn-soft btn-sm">새로고침</button>
+              </div>
+              <div id="snap-list" class="mod-list">
+                <div class="empty-state">아직 저장된 자동 스냅샷이 없어요.</div>
+              </div>
+            </article>
+          </section>
+
+          <!-- 탭 7: 경로 설정 -->
+          <section id="panel-paths" class="tab-panel" role="tabpanel">
+            <article class="card path-stack-card">
+              <div class="path-info">
+                <span class="card-kicker">게임 원본 파일 폴더 (LARP_GAME_DIR)</span>
+                <p id="game-path-text" class="path-value">설정되지 않았어요</p>
+              </div>
+              <div class="inline-actions">
+                <button type="button" id="btn-pick-game" class="btn btn-soft btn-sm">폴더 변경</button>
+                <button type="button" id="btn-open-game" class="btn btn-ghost btn-sm">열기</button>
+              </div>
+            </article>
+
+            <article class="card path-stack-card">
+              <div class="path-info">
+                <span class="card-kicker">VODKA 폴더</span>
+                <p id="vodka-path-text" class="path-value">설치 경로를 선택해 주세요</p>
+              </div>
+              <div class="inline-actions">
+                <button type="button" id="btn-install-vodka" class="btn btn-soft btn-sm">VODKA 설치</button>
+                <button type="button" id="btn-pick-vodka" class="btn btn-soft btn-sm">폴더 변경</button>
+                <button type="button" id="btn-open-vodka" class="btn btn-ghost btn-sm">열기</button>
+              </div>
+            </article>
+
+            <article class="card path-stack-card">
+              <div class="path-info">
+                <span class="card-kicker">VODKA 데이터 · 세이브 폴더 (LARP_DATA_DIR)</span>
+                <p id="save-path-text" class="path-value">세이브 경로를 불러오는 중이에요</p>
+                <p class="subtext" style="margin-top: 4px">지정한 폴더가 실제 게임(vodka.exe)의 세이브·설정 저장 위치로 바로 적용돼요. (하위 <code>7952987A\saves</code> 사용)</p>
+              </div>
+              <div class="inline-actions">
+                <button type="button" id="btn-pick-save" class="btn btn-soft btn-sm">폴더 변경</button>
+                <button type="button" id="btn-reset-save" class="btn btn-ghost btn-sm">기본값 복원</button>
+                <button type="button" id="btn-open-save" class="btn btn-ghost btn-sm">열기</button>
+              </div>
+            </article>
+
+            <article class="card path-stack-card">
+              <div class="path-info">
+                <span class="card-kicker">자동 스냅샷 백업 저장 폴더</span>
+                <p id="snap-path-text" class="path-value">기본 경로 (세이브 폴더 옆 snapshots)</p>
+              </div>
+              <div class="inline-actions">
+                <button type="button" id="btn-pick-snap" class="btn btn-soft btn-sm">폴더 변경</button>
+                <button type="button" id="btn-open-snap" class="btn btn-ghost btn-sm">열기</button>
+              </div>
+            </article>
+
+            <article class="card path-stack-card">
+              <div class="path-info">
+                <span class="card-kicker">셰이더 캐시 폴더</span>
+                <p id="cache-path-text" class="path-value">기본 경로 불러오는 중...</p>
+              </div>
+              <div class="inline-actions">
+                <button type="button" id="btn-pick-cache" class="btn btn-soft btn-sm">폴더 변경</button>
+                <button type="button" id="btn-open-cache" class="btn btn-ghost btn-sm">열기</button>
+              </div>
+            </article>
+
+            <article class="card path-stack-card">
+              <div class="path-info">
+                <span class="card-kicker">닫기 버튼(✕) 동작 설정</span>
+                <p class="path-value">매번 묻기를 선택하면 기억해 둔 종료 옵션을 언제든 다시 풀 수 있어요.</p>
+              </div>
+              <select id="sel-close-behavior" class="input-field" style="width: 190px; flex-shrink: 0">
+                <option value="ask">매번 묻기</option>
+                <option value="tray">트레이로 최소화</option>
+                <option value="exit">무조건 런처 종료</option>
+              </select>
+            </article>
+          </section>
+        </main>
+      </div>
+
+      <!-- 하단 고정 바 (좌측: VODKA 버전·롤백 모달 / 우측: 단일 Primary CTA + Split Dropdown) -->
+      <footer class="app-bottombar" role="contentinfo">
+        <div class="app-bottombar-left">
+          <button type="button" id="btn-sidebar-vodka-upd" class="bottombar-ver-btn" title="클릭해 VODKA 업데이트 확인 및 이전 버전 롤백">
+            <img class="bottombar-vodka-logo" src="/vodka-logo.png" width="22" height="22" alt="VODKA" />
+            <span id="vodka-ver-text" class="bottombar-vodka-ver">Vodka 확인 중</span>
+            <span id="vodka-upd-badge" class="bottombar-upd-badge hidden"></span>
+          </button>
+        </div>
+        <div class="app-bottombar-right">
+          <div class="launch-split">
+            <button type="button" id="btn-launch" class="launch-split-main" title="게임 시작">
+              <span class="nav-icon">▶</span>
+              <span class="nav-label">게임 시작</span>
+            </button>
+            <button type="button" id="btn-launch-menu" class="launch-split-caret" aria-haspopup="menu" aria-expanded="false" aria-label="추가 실행 옵션" title="추가 실행 옵션">▾</button>
+            <div id="launch-split-menu" class="launch-dropdown" role="menu" hidden>
+              <button type="button" id="btn-launch-official" class="launch-dropdown-item" role="menuitem">
+                <span>VODKA 공식 런처 실행</span>
+                <span class="subtext">↗</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      </footer>
+    </div>
+
+    <!-- P0: VODKA 버전 관리 · 업데이트 · 롤백 모달 -->
+    <div id="vodka-ver-sheet" class="sheet-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="ver-sheet-title">
+      <div class="sheet-panel ver-sheet-panel">
+        <div class="section-header" style="margin-bottom: 0">
+          <div>
+            <h3 id="ver-sheet-title" class="sheet-title" style="margin: 0">VODKA 버전 관리 · 롤백</h3>
+            <p id="ver-sheet-status" class="subtext" style="margin: 4px 0 0">현재 설치된 버전을 확인하고 업데이트하거나 이전 릴리스로 롤백해요.</p>
+          </div>
+          <span id="ver-sheet-current" class="status-pill">확인 중</span>
+        </div>
+        <div class="inline-actions wrap">
+          <button type="button" id="btn-ver-check-now" class="btn btn-soft btn-sm">최신 버전 확인</button>
+          <button type="button" id="btn-ver-install-latest" class="btn btn-primary btn-sm hidden">최신 버전 업데이트</button>
+          <button type="button" id="btn-load-vodka-releases" class="btn btn-soft btn-sm">이전 릴리스 목록</button>
+          <button type="button" id="btn-rollback-vodka-ver" class="btn btn-ghost btn-sm">직전 버전 롤백</button>
+        </div>
+        <div id="vodka-releases-list" class="mod-list ver-release-list">
+          <div class="empty-state">[이전 릴리스 목록]을 누르면 설치 가능한 VODKA 버전 목록을 불러와요.</div>
+        </div>
+        <button type="button" id="btn-ver-sheet-close" class="btn btn-ghost btn-full" style="height: 36px">닫기</button>
+      </div>
+    </div>
+
+    <!-- Menyoo 한글 번역 업데이트 모달 -->
+    <div id="ko-sheet" class="sheet-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="ko-title">
+      <div class="sheet-panel">
+        <h3 id="ko-title" class="sheet-title">Menyoo 한글 번역(ko-KR.json) 업데이트</h3>
+        <p class="sheet-body">Google Drive 공유 링크, 직링크 URL 또는 로컬 JSON 파일로 한글 번역만 안전하게 교체해요.</p>
+        <input type="text" id="ko-url-input" class="input-field" placeholder="Google Drive 공유 링크 또는 ko-KR.json 직링크 (선택)" style="margin-bottom: 12px" />
+        <div class="sheet-actions">
+          <button type="button" id="btn-ko-url" class="btn btn-primary">링크로 적용</button>
+          <button type="button" id="btn-ko-local" class="btn btn-soft">로컬 파일</button>
+        </div>
+        <button type="button" id="btn-ko-close" class="btn btn-ghost btn-full" style="margin-top: 8px; height: 38px">닫기</button>
+      </div>
+    </div>
+
+    <!-- 바텀시트 확인 모달 -->
+    <div id="confirm-sheet" class="sheet-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="confirm-title">
+      <div class="sheet-panel">
+        <div class="sheet-handle" aria-hidden="true"></div>
+        <h3 id="confirm-title" class="sheet-title">진행할까요?</h3>
+        <p id="confirm-body" class="sheet-body">선택한 작업을 지금 바로 적용해요.</p>
+        <div class="sheet-actions">
+          <button type="button" id="confirm-cancel" class="btn btn-soft">취소</button>
+          <button type="button" id="confirm-ok" class="btn btn-primary">확인</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 종료 선택 바텀시트 -->
+    <div id="close-sheet" class="sheet-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="close-title">
+      <div class="sheet-panel">
+        <div class="sheet-handle" aria-hidden="true"></div>
+        <h3 id="close-title" class="sheet-title">런처를 닫을까요?</h3>
+        <p class="sheet-body">트레이로 최소화하면 VODKA 종료 시 자동 백업 기능이 계속 작동해요.</p>
+        <div class="sheet-actions">
+          <button type="button" id="btn-close-tray" class="btn btn-primary">트레이로 최소화</button>
+          <button type="button" id="btn-close-exit" class="btn btn-danger-soft">런처 완전 종료</button>
+        </div>
+        <label class="close-remember">
+          <input type="checkbox" id="chk-close-remember" />
+          <span>다음부터 묻지 않고 이 선택 기억하기 (경로 설정에서 해제 가능)</span>
+        </label>
+        <button type="button" id="btn-close-cancel" class="btn btn-ghost btn-full" style="margin-top: 8px; height: 38px">취소</button>
+      </div>
+    </div>
+
+    <!-- 하단 토스트 -->
+    <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

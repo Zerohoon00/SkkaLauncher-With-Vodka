@@ -1,0 +1,21 @@
+# Node / Frontend
+node_modules/
+dist/
+
+# Rust / Tauri
+src-tauri/target/
+release-out/
+
+# Compiled binaries & archives
+*.exe
+*.dll
+*.pdb
+*.msi
+*.zip
+*.log
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
