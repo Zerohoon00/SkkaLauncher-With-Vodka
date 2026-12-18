@@ -41,8 +41,8 @@ jobs:
       - name: Install frontend dependencies
         run: npm install
 
-      - name: TypeScript type check
-        run: npx tsc --noEmit
+      - name: TypeScript type check & Vite build (creates dist/ for Tauri)
+        run: npm run build
 
       - name: Cargo check (no release bundle)
         run: cargo check --manifest-path src-tauri/Cargo.toml

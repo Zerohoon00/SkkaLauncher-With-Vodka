@@ -586,8 +586,16 @@ pub fn launch_vodka_direct(app: &tauri::AppHandle, vodka_dir: &Path, config: &Va
     }
 
     // 키보드/마우스 바인딩 및 F9/F10 오버레이 테마
+    // 주의: truekeys.ini를 LARP_MNK_BINDINGS로 넘기면 VODKA가 파싱 오류로 크래시하므로 차단
     if let Some(bindings) = resolve_bindings_file(vodka_dir, game_dir.as_deref(), &data_dir, config) {
-        cmd.env("LARP_MNK_BINDINGS", bindings);
+        let is_truekeys_ini = bindings
+            .file_name()
+            .and_then(|n| n.to_str())
+            .map(|n| n.eq_ignore_ascii_case("truekeys.ini"))
+            .unwrap_or(false);
+        if !is_truekeys_ini {
+            cmd.env("LARP_MNK_BINDINGS", bindings);
+        }
     }
     let overlay_theme = cfg_str(config, "theme", "preset").unwrap_or("ember");
     cmd.env("LARP_OVERLAY_THEME", overlay_theme);
@@ -683,6 +691,15 @@ pub fn launch_vodka_direct(app: &tauri::AppHandle, vodka_dir: &Path, config: &Va
     }
     if cfg_bool(config, "launch", "weatherFix") == Some(true) {
         cmd.env("LARP_WEATHER_FIX", "1");
+    }
+    if cfg_bool(config, "launch", "rainFix") == Some(true) {
+        cmd.env("LARP_RAIN_FIX", "1");
+    }
+    if cfg_bool(config, "launch", "rawMouseThread") == Some(true) {
+        cmd.env("LARP_MOUSE_RAW_THREAD", "1");
+    }
+    if cfg_bool(config, "launch", "disableEvail") == Some(true) {
+        cmd.env("LARP_EVAIL", "0");
     }
     if cfg_bool(config, "launch", "gpuCrashDiagnostics") == Some(true)
         || cfg_bool(config, "launch", "d3d12Dred") == Some(true)

@@ -3,9 +3,9 @@
 Scope: Direct VODKA launch/stop, releases/updater/rollback, runtimes, shader prep, telemetry/live logs, VISE, Veyra (online/KR DB/ReShade/Police), NVIDIA profile.
 
 ## Files
-- `src/vodka_suite.ts` (1810L): `setupVodkaSuite`, `VodkaSuiteCtx` (use `ctx_search`, avoid full read)
-- `src-tauri/src/veyra_sub.rs` (1895L): Veyra install/launch, KR DB, ReShade/OptiScaler compat, Police, NVIDIA profile (partial read only)
-- `src-tauri/src/vodka_direct.rs` (1033L): direct launch/stop, telemetry, shader prep, live logs
+- `src/vodka_suite.ts` (1814L): `setupVodkaSuite`, `VodkaSuiteCtx` (use `ctx_search`, avoid full read)
+- `src-tauri/src/veyra_sub.rs` (1898L): Veyra install/launch, KR DB, ReShade/OptiScaler compat, Police, NVIDIA profile (partial read only)
+- `src-tauri/src/vodka_direct.rs` (1035L): direct launch/stop, telemetry, shader prep, live logs
 - `src-tauri/src/vodka_extras.rs` (616L): external save import, VISE toggle, VODKA theme/folders
 - `src-tauri/src/vodka_updater.rs` (237L): release listing, update check/install, rollback
 - `src-tauri/src/vodka_runtimes.rs` (163L): runtime listing & install

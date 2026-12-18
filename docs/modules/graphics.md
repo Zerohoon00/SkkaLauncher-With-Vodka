@@ -3,10 +3,10 @@
 Scope: 4-tab graphics UI (launcher, in-game `settings.ini`, experimental `[untested]`), sliders, presets, reset/revert, save lock.
 
 ## Files
-- `src/graphics.ts` (986L): `setupGraphics`, `GraphicsController`, `IniOption`, `GraphicsPreset`
+- `src/graphics.ts` (991L): `setupGraphics`, `GraphicsController`, `IniOption`, `GraphicsPreset`
 - `src/gfx_meta.ts` (704L): `GFX_META`, `GfxMeta` option metadata
 - `src/gfx_sliders.ts` (160L): `SLIDER_SPECS`, `createSliderControl`, range validation/format/parse
-- `src/gfx_labels.ts` (158L): `localizeChoice`, `localizeSelectOptions` (KR labels)
+- `src/gfx_labels.ts` (161L): `localizeChoice`, `localizeSelectOptions` (KR labels)
 - `src/gfx_categories.ts` (137L): `EXP_CATEGORIES`, `ExpCategory`
 - `src-tauri/src/settings_ini.rs` (487L): `settings.ini` parse/save/mtime & preset JSON I/O
 

@@ -4,6 +4,7 @@ import { open, save } from '@tauri-apps/plugin-dialog';
 import { setupGraphics, type GraphicsController } from './graphics';
 import { setupKbm } from './kbm_ui';
 import { setupSlvkFeatures } from './slvk_features';
+import { setupSlvkOverhaul } from './slvk_overhaul';
 import { setupVodkaSuite } from './vodka_suite';
 import type {
   AppStatus,
@@ -24,7 +25,9 @@ let currentStatus: AppStatus | null = null;
 let graphicsCtrl: GraphicsController | null = null;
 let kbmCtrl: ReturnType<typeof setupKbm> | null = null;
 let slvkCtrl: ReturnType<typeof setupSlvkFeatures> | null = null;
+let slvkOverhaul: ReturnType<typeof setupSlvkOverhaul> | null = null;
 let vodkaSuite: ReturnType<typeof setupVodkaSuite> | null = null;
+let cachedGameDir: string | null = null;
 let launcherPrefs: LauncherPrefs = {
   vodka_dir: null,
   save_dir_override: null,
@@ -860,11 +863,17 @@ function dispatchTabRefresh(tab: string, subtab?: string): void {
     return;
   }
   if (tab === 'graphics') { void graphicsCtrl?.reload(); return; }
-  if (tab === 'kbm') { void kbmCtrl?.reload(); return; }
+  if (tab === 'kbm') {
+    void kbmCtrl?.reload();
+    void slvkOverhaul?.refreshTrueKeys();
+    void slvkOverhaul?.refreshModHotkeys();
+    return;
+  }
   if (tab === 'save') { void slvkCtrl?.refreshSnapshots(); return; }
   if (tab === 'mods') {
     const sub = subtab ?? activeSubtabs.mods ?? 'core';
-    if (sub === 'core' || sub === 'kor-sub') void vodkaSuite?.refreshVeyraStatus();
+    if (sub === 'core') void slvkOverhaul?.refreshBuiltins();
+    if (sub === 'kor-sub') void slvkOverhaul?.refreshViceKorSub();
     if (sub === 'manage') void slvkCtrl?.refreshNativeMods();
     if (sub === 'runtimes') void vodkaSuite?.refreshRuntimes();
     return;
@@ -1114,6 +1123,18 @@ function init(): void {
     showToast,
     askConfirm,
     refreshStatus: () => refreshStatus(currentStatus?.vodka_dir ?? null),
+  });
+  void invoke<string | null>('get_game_dir').then((g) => { cachedGameDir = g; }).catch(() => {});
+  slvkOverhaul = setupSlvkOverhaul({
+    getVodkaDir: () => currentStatus?.vodka_dir ?? null,
+    getGameDir: () => cachedGameDir,
+    getDataDir: () => {
+      const saveDir = getActiveSaveDir();
+      if (!saveDir) return null;
+      return saveDir.replace(/[\\/]7952987A[\\/]?$/i, '');
+    },
+    toast: (msg) => showToast(msg),
+    refreshAll: async () => { await refreshStatus(currentStatus?.vodka_dir ?? null); },
   });
 
   // Install tab

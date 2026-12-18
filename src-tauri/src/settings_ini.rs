@@ -457,9 +457,16 @@ fn known_choices(key: &str) -> Vec<String> {
         "taa" => &["0", "1", "2"],
         "sync_interval" => &["1", "2", "3", "4"],
         "panel_scale" => &["75%", "100%", "125%", "150%", "200%"],
+        "neural_rendering_scale" => &["100%", "75%", "50%", "25%"],
+        "frame_warp_reach" => &["1.0", "1.5", "1.9", "2.5", "3.0", "4.0"],
+        "left_stick_sensitivity" | "right_stick_sensitivity" => &[
+            "25%", "50%", "75%", "100%", "125%", "150%", "175%", "200%",
+        ],
+        "left_stick_curve" | "right_stick_curve" => &["linear", "quadratic"],
         "hdr"
         | "ray_reconstruction"
         | "frame_warp"
+        | "rain_fix"
         | "motion_blur"
         | "depth_of_field"
         | "vignette"

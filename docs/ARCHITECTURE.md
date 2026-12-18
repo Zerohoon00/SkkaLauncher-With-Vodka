@@ -6,7 +6,7 @@
 - **Frontend**: Vanilla TS (`~5.9.3`) + Vite (`^7.3.0`), modular DOM controllers (`index.html` + `src/*.ts`)
 - **CI (Windows-only, no local Rust build)**:
   - `.github/workflows/build.yml`: release `.exe` + `SHA256SUMS.txt` on `main` / `v*` tags / dispatch (`docs/**`, `*.md` ignored)
-  - `.github/workflows/check.yml`: fast `tsc --noEmit` + `cargo check` on `dev`, `feat/**`, `fix/**`, PRs
+  - `.github/workflows/check.yml`: fast `npm run build` (`tsc` + `vite`) + `cargo check` on `dev`, `feat/**`, `fix/**`, PRs
 
 ## Tree
 ```text

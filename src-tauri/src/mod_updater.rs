@@ -1,0 +1,966 @@
+// src-tauri/src/mod_updater.rs
+// GitHub remote auto-updater + Local ZIP auto-detection & official-spec installer for 8 built-in mods
+use anyhow::{bail, Context, Result};
+use reqwest::blocking::Client;
+use serde::{Deserialize, Serialize};
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::Duration;
+use zip::ZipArchive;
+
+#[cfg(windows)]
+use std::os::windows::process::CommandExt;
+
+use crate::mod_registry::{
+    detect_vodka_version, find_lucia_exe, load_registry, now_unix,
+    quarantine_duplicate_hook_copies, record_mod_install, sync_vodka_bindings_for_truekeys,
+};
+use crate::vice_kor_sub;
+
+const USER_AGENT: &str = "SkkaLauncherWithVodka/1.0.0";
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BuiltinUpdateInfo {
+    pub id: String,
+    pub name: String,
+    pub repo: String,
+    pub current_version: Option<String>,
+    pub latest_version: Option<String>,
+    pub update_available: bool,
+    pub release_url: Option<String>,
+    pub asset_url: Option<String>,
+    pub asset_name: Option<String>,
+    pub warning: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ZipInspectResult {
+    pub detected_id: String, // "vice_kor_sub" | "kerosene" | "truekeys" | "evail_speedometer" | "vise" | "menyoo" | "optiscaler" | "mfg" | "lucia" | "custom_asi" | "unknown"
+    pub detected_name: String,
+    pub version_hint: Option<String>,
+    pub entry_count: usize,
+    pub summary: String,
+    pub warning: Option<String>,
+    pub can_install: bool,
+}
+
+fn http_client() -> Result<Client> {
+    Client::builder()
+        .user_agent(USER_AGENT)
+        .timeout(Duration::from_secs(90))
+        .build()
+        .context("HTTP 클라이언트 생성 실패")
+}
+
+fn repo_for_mod(id: &str) -> Option<(&'static str, &'static str)> {
+    match id {
+        "menyoo" => Some(("Menyoo DX12", "joeplenty/menyoo-dx12")),
+        "optiscaler" => Some(("OptiScaler", "optiscaler/OptiScaler-nightly")),
+        "mfg" => Some(("MFG Unlocker", "dashdogy/MFG-Unlocker")),
+        "kerosene" => Some(("Kerosene", "ACDevkit/Kerosene")),
+        "truekeys" => Some(("TrueKeys", "FiveNine/truekeys")),
+        "evail_speedometer" => Some(("Evail Speedometer", "evaildev/vodka-evail")),
+        "vise" => Some(("VISE 런타임", "letilav0/VISE")),
+        _ => None,
+    }
+}
+
+fn match_asset_for_mod(id: &str, name: &str, vodka_ver: Option<&str>) -> bool {
+    let l = name.to_ascii_lowercase();
+    if !l.ends_with(".zip") {
+        return false;
+    }
+    match id {
+        "kerosene" => l.contains("larp") && !l.contains("victory") && !l.contains("darner"),
+        "truekeys" => l.contains("windows"),
+        "evail_speedometer" => {
+            if let Some(vv) = vodka_ver {
+                l.contains(&format!("vodka-v{vv}")) || l.contains(vv)
+            } else {
+                l.contains("vodka")
+            }
+        }
+        "vise" => l.contains("runner-bundle") && l.contains("windows"),
+        "mfg" => l.contains("mfg"),
+        "menyoo" | "optiscaler" => true,
+        _ => true,
+    }
+}
+
+/// Check latest GitHub release for a single built-in mod.
+pub fn check_builtin_mod_update(vodka_dir: &Path, id: &str) -> Result<BuiltinUpdateInfo> {
+    let Some((name, repo)) = repo_for_mod(id) else {
+        bail!("원격 저장소가 등록되지 않은 모드입니다: {id}");
+    };
+    let reg = load_registry(vodka_dir);
+    let current = reg.mods.get(id).map(|r| r.version.clone());
+    let vodka_ver = detect_vodka_version(vodka_dir);
+
+    let client = http_client()?;
+    let url = format!("https://api.github.com/repos/{repo}/releases/latest");
+    let resp = client
+        .get(&url)
+        .header("Accept", "application/vnd.github+json")
+        .send();
+
+    let json: serde_json::Value = match resp {
+        Ok(r) if r.status().is_success() => r.json().unwrap_or_default(),
+        _ => {
+            // Fallback to /releases?per_page=1 for pre-release repos (e.g. OptiScaler-nightly / alpha)
+            let list_url = format!("https://api.github.com/repos/{repo}/releases?per_page=1");
+            let r2 = client
+                .get(&list_url)
+                .header("Accept", "application/vnd.github+json")
+                .send()
+                .with_context(|| format!("{repo} 릴리스 조회 실패"))?;
+            let arr: Vec<serde_json::Value> = r2.json().unwrap_or_default();
+            arr.into_iter().next().unwrap_or_default()
+        }
+    };
+
+    let latest_tag = json
+        .get("tag_name")
+        .and_then(|v| v.as_str())
+        .map(|s| s.trim().to_string());
+    let release_url = json
+        .get("html_url")
+        .and_then(|v| v.as_str())
+        .map(|s| s.to_string());
+
+    let mut matched_asset: Option<(String, String)> = None;
+    if let Some(assets) = json.get("assets").and_then(|v| v.as_array()) {
+        for a in assets {
+            if let (Some(aname), Some(aurl)) = (
+                a.get("name").and_then(|v| v.as_str()),
+                a.get("browser_download_url").and_then(|v| v.as_str()),
+            ) {
+                if match_asset_for_mod(id, aname, vodka_ver.as_deref()) {
+                    matched_asset = Some((aname.to_string(), aurl.to_string()));
+                    break;
+                }
+            }
+        }
+    }
+
+    let warning = if id == "evail_speedometer" && matched_asset.is_none() {
+        Some(format!(
+            "현재 VODKA v{}와 일치하는 Evail 릴리스 에셋이 아직 없습니다.",
+            vodka_ver.as_deref().unwrap_or("?")
+        ))
+    } else {
+        None
+    };
+
+    let update_available = match (&current, &latest_tag) {
+        (Some(cur), Some(lat)) => {
+            cur.trim_start_matches('v') != lat.trim_start_matches('v')
+        }
+        (None, Some(_)) => true,
+        _ => false,
+    };
+
+    Ok(BuiltinUpdateInfo {
+        id: id.to_string(),
+        name: name.to_string(),
+        repo: repo.to_string(),
+        current_version: current,
+        latest_version: latest_tag,
+        update_available,
+        release_url,
+        asset_name: matched_asset.as_ref().map(|(n, _)| n.clone()),
+        asset_url: matched_asset.map(|(_, u)| u),
+        warning,
+    })
+}
+
+/// Check updates for all built-in mods that have remote GitHub repositories.
+pub fn check_all_builtin_updates(vodka_dir: &Path) -> Vec<BuiltinUpdateInfo> {
+    let ids = [
+        "menyoo",
+        "optiscaler",
+        "mfg",
+        "kerosene",
+        "truekeys",
+        "evail_speedometer",
+        "vise",
+    ];
+    let mut results = Vec::new();
+    for id in ids {
+        if let Ok(info) = check_builtin_mod_update(vodka_dir, id) {
+            results.push(info);
+        }
+    }
+    results
+}
+
+/// Inspect a local ZIP file and identify which built-in mod it belongs to.
+pub fn inspect_mod_zip(vodka_dir: &Path, zip_path: &Path) -> Result<ZipInspectResult> {
+    let file = fs::File::open(zip_path)
+        .with_context(|| format!("ZIP 파일 열기 실패: {}", zip_path.display()))?;
+    let mut archive = ZipArchive::new(file).context("유효한 ZIP 파일이 아닙니다.")?;
+
+    let mut names = Vec::with_capacity(archive.len());
+    for i in 0..archive.len() {
+        if let Ok(e) = archive.by_index(i) {
+            names.push(e.name().replace('\\', "/"));
+        }
+    }
+    let lower_names: Vec<String> = names.iter().map(|n| n.to_ascii_lowercase()).collect();
+    let zip_fname = zip_path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("")
+        .to_string();
+    let zip_fname_l = zip_fname.to_ascii_lowercase();
+
+    let version_hint = extract_version_from_filename(&zip_fname);
+
+    if vice_kor_sub::zip_contains_vice_kor_sub(&names) {
+        return Ok(ZipInspectResult {
+            detected_id: "vice_kor_sub".into(),
+            detected_name: "Vice-Kor-Sub (한국어 자막)".into(),
+            version_hint,
+            entry_count: names.len(),
+            summary: "공식 install.ps1 규격으로 plugins/ViceSubNative 설치 (기존 settings.ini·가사 보존, VISE 자동 확인)".into(),
+            warning: None,
+            can_install: true,
+        });
+    }
+
+    if lower_names.iter().any(|n| n.ends_with("kerosene.asi")) {
+        return Ok(ZipInspectResult {
+            detected_id: "kerosene".into(),
+            detected_name: "Kerosene (스토리 모드 메뉴)".into(),
+            version_hint,
+            entry_count: names.len(),
+            summary: "공식 install.bat 규격으로 xinput1_4.dll + 공유 ViceHook.dll + mods/Kerosene 설치 (중복 사본 자동 격리)".into(),
+            warning: None,
+            can_install: true,
+        });
+    }
+
+    if lower_names
+        .iter()
+        .any(|n| n.ends_with("truekeys.dll") || n.ends_with("truekeys.exe"))
+    {
+        return Ok(ZipInspectResult {
+            detected_id: "truekeys".into(),
+            detected_name: "TrueKeys (네이티브 키보드·마우스)".into(),
+            version_hint,
+            entry_count: names.len(),
+            summary: "truekeys.exe/dll 설치 (기존 truekeys.ini 보존 + VODKA bindings.ini Enabled=0 자동 연동)".into(),
+            warning: None,
+            can_install: true,
+        });
+    }
+
+    if lower_names.iter().any(|n| n.ends_with("evail-pack.exe")) {
+        let vodka_ver = detect_vodka_version(vodka_dir);
+        let mut warn = None;
+        let mut can_install = true;
+        if let Some(vv) = &vodka_ver {
+            if !zip_fname_l.contains(&format!("vodka-v{vv}")) && !zip_fname_l.contains(vv.as_str()) {
+                warn = Some(format!(
+                    "버전 불일치 차단: 현재 VODKA v{vv}이지만 이 ZIP({zip_fname})은 다른 VODKA 버전용 패치 vodka.exe를 포함합니다."
+                ));
+                can_install = false;
+            }
+        } else {
+            warn = Some("현재 VODKA 버전을 자동 확인할 수 없습니다. 설치 전 vodka.exe가 백업(vodka.exe.original)됩니다.".into());
+        }
+        return Ok(ZipInspectResult {
+            detected_id: "evail_speedometer".into(),
+            detected_name: "Evail Speedometer (차량 속도계)".into(),
+            version_hint,
+            entry_count: names.len(),
+            summary: "evail-pack.exe로 evail.bin 생성 후 vodka.exe 안전 교체 (원본 vodka.exe.original 백업)".into(),
+            warning: warn,
+            can_install,
+        });
+    }
+
+    if lower_names.iter().any(|n| n.ends_with("vise_core.dll")) {
+        return Ok(ZipInspectResult {
+            detected_id: "vise".into(),
+            detected_name: "VISE 런타임".into(),
+            version_hint,
+            entry_count: names.len(),
+            summary: "VISE 코어 런타임(vise_core.dll) 업데이트 (기존 ViceSubNative 설정 보존)".into(),
+            warning: None,
+            can_install: true,
+        });
+    }
+
+    if lower_names
+        .iter()
+        .any(|n| n.ends_with("menyoo.asi") || n.contains("menyoostuff/"))
+    {
+        return Ok(ZipInspectResult {
+            detected_id: "menyoo".into(),
+            detected_name: "Menyoo DX12".into(),
+            version_hint,
+            entry_count: names.len(),
+            summary: "Menyoo 설치/업데이트 (ko-KR.json 및 한국어 설정 보존)".into(),
+            warning: None,
+            can_install: true,
+        });
+    }
+
+    if lower_names
+        .iter()
+        .any(|n| n.ends_with("optiscaler.dll") || n.ends_with("optiscaler.ini"))
+    {
+        return Ok(ZipInspectResult {
+            detected_id: "optiscaler".into(),
+            detected_name: "OptiScaler".into(),
+            version_hint,
+            entry_count: names.len(),
+            summary: "OptiScaler 설치/업데이트 (기존 OptiScaler.ini 보존)".into(),
+            warning: None,
+            can_install: true,
+        });
+    }
+
+    if lower_names.iter().any(|n| n.ends_with("mfgunlocker.asi")) {
+        return Ok(ZipInspectResult {
+            detected_id: "mfg".into(),
+            detected_name: "MFG Unlocker".into(),
+            version_hint,
+            entry_count: names.len(),
+            summary: "OptiScaler/plugins/MFGUnlocker.asi 설치/업데이트".into(),
+            warning: None,
+            can_install: true,
+        });
+    }
+
+    if lower_names
+        .iter()
+        .any(|n| n.ends_with(".delta") || (n.contains("lucia") && n.ends_with(".exe")))
+    {
+        return Ok(ZipInspectResult {
+            detected_id: "lucia".into(),
+            detected_name: "Lucia 회춘모드 (전용 설치기)".into(),
+            version_hint,
+            entry_count: names.len(),
+            summary: "tools/Lucia 폴더에 압축 해제 후 전용 설치기 실행 연동".into(),
+            warning: Some("설치기 실행 시 관리자 권한 및 NTFS 여유 공간(조합당 8GB)이 필요합니다.".into()),
+            can_install: true,
+        });
+    }
+
+    if lower_names.iter().any(|n| n.ends_with(".asi")) {
+        return Ok(ZipInspectResult {
+            detected_id: "custom_asi".into(),
+            detected_name: format!("커스텀 네이티브 모드 ({zip_fname})"),
+            version_hint,
+            entry_count: names.len(),
+            summary: "mods/ 폴더에 .asi 및 동봉 파일 안전 설치 (중복 ViceHook 자동 제외)".into(),
+            warning: None,
+            can_install: true,
+        });
+    }
+
+    Ok(ZipInspectResult {
+        detected_id: "unknown".into(),
+        detected_name: zip_fname,
+        version_hint,
+        entry_count: names.len(),
+        summary: "지원되는 모드 구조를 자동 인식하지 못했습니다.".into(),
+        warning: Some("지원 형식: Vice-Kor-Sub, Kerosene, TrueKeys, Evail, VISE, Menyoo, OptiScaler, MFG, Lucia, 일반 .asi 모드".into()),
+        can_install: false,
+    })
+}
+
+fn extract_version_from_filename(fname: &str) -> Option<String> {
+    let stem = fname.strip_suffix(".zip").unwrap_or(fname);
+    for token in stem.split(['-', '_']) {
+        let clean = token.trim_start_matches(['v', 'V', 'r', 'R']);
+        if clean.contains('.') && clean.chars().next().is_some_and(|c| c.is_ascii_digit()) {
+            return Some(token.to_string());
+        }
+    }
+    None
+}
+
+/// Download latest release from GitHub and install/update via unified ZIP pipeline.
+pub fn install_builtin_mod_online(
+    vodka_dir: &Path,
+    game_dir: Option<&Path>,
+    data_dir: Option<&Path>,
+    id: &str,
+) -> Result<String> {
+    if id == "vise" || id == "vice_kor_sub" {
+        return vice_kor_sub::ensure_vise_online(vodka_dir, true);
+    }
+    let info = check_builtin_mod_update(vodka_dir, id)?;
+    if let Some(warn) = info.warning {
+        bail!("{warn}");
+    }
+    let Some(asset_url) = info.asset_url else {
+        bail!("{}의 최신 릴리스에서 다운로드 가능한 ZIP 에셋을 찾지 못했습니다.", info.name);
+    };
+    let client = http_client()?;
+    let bytes = client
+        .get(&asset_url)
+        .send()
+        .context("모드 ZIP 다운로드 실패")?
+        .error_for_status()
+        .context("모드 ZIP HTTP 오류")?
+        .bytes()
+        .context("모드 ZIP 데이터 읽기 실패")?;
+
+    let tmp_dir = tempfile::tempdir()?;
+    let fname = info.asset_name.unwrap_or_else(|| format!("{id}.zip"));
+    let zip_path = tmp_dir.path().join(&fname);
+    fs::write(&zip_path, &bytes)?;
+
+    install_mod_from_zip(vodka_dir, game_dir, data_dir, &zip_path, false)
+}
+
+/// Install or update any recognized mod ZIP following each mod's official install rules.
+pub fn install_mod_from_zip(
+    vodka_dir: &Path,
+    game_dir: Option<&Path>,
+    data_dir: Option<&Path>,
+    zip_path: &Path,
+    force_evail_version: bool,
+) -> Result<String> {
+    let info = inspect_mod_zip(vodka_dir, zip_path)?;
+    match info.detected_id.as_str() {
+        "vice_kor_sub" => vice_kor_sub::install_from_zip(vodka_dir, zip_path, true),
+        "vise" => vice_kor_sub::install_vise_from_zip(
+            vodka_dir,
+            zip_path,
+            info.version_hint.as_deref(),
+        ),
+        "kerosene" => install_kerosene_from_zip(vodka_dir, zip_path, info.version_hint.as_deref()),
+        "truekeys" => install_truekeys_from_zip(
+            vodka_dir,
+            data_dir,
+            zip_path,
+            info.version_hint.as_deref(),
+        ),
+        "evail_speedometer" => install_evail_from_zip(
+            vodka_dir,
+            game_dir,
+            zip_path,
+            info.version_hint.as_deref(),
+            force_evail_version,
+        ),
+        "menyoo" => install_menyoo_from_zip(vodka_dir, zip_path, info.version_hint.as_deref()),
+        "optiscaler" => {
+            install_optiscaler_from_zip(vodka_dir, zip_path, info.version_hint.as_deref())
+        }
+        "mfg" => install_mfg_from_zip(vodka_dir, zip_path, info.version_hint.as_deref()),
+        "lucia" => install_lucia_from_zip(vodka_dir, zip_path, info.version_hint.as_deref()),
+        "custom_asi" => install_custom_asi_from_zip(vodka_dir, zip_path),
+        _ => bail!(
+            "지원하지 않는 ZIP 구조입니다: {}",
+            info.warning.unwrap_or(info.summary)
+        ),
+    }
+}
+
+/// Official Kerosene `install.bat` rules for VODKA:
+/// - `bin/xinput1_4.dll` -> beside `vodka.exe`
+/// - Never overwrite VODKA's own `SDL3.dll`
+/// - `mods/Kerosene.asi`, `mods/ViceHook.dll`, `mods/Kerosene/*` -> `<vodka_dir>/mods/`
+/// - Quarantine duplicate ViceHook/Kerosene copies into `Kerosene-backup/`
+fn install_kerosene_from_zip(
+    vodka_dir: &Path,
+    zip_path: &Path,
+    version_hint: Option<&str>,
+) -> Result<String> {
+    let moved = quarantine_duplicate_hook_copies(vodka_dir)?;
+    let mods_dir = vodka_dir.join("mods");
+    fs::create_dir_all(&mods_dir)?;
+
+    let file = fs::File::open(zip_path)?;
+    let mut archive = ZipArchive::new(file)?;
+    let mut owned = Vec::new();
+    let mut count = 0usize;
+
+    for i in 0..archive.len() {
+        let mut entry = archive.by_index(i)?;
+        if entry.is_dir() {
+            continue;
+        }
+        let norm = entry.name().replace('\\', "/");
+        let lower = norm.to_ascii_lowercase();
+
+        let dest = if lower.ends_with("bin/xinput1_4.dll") || lower == "xinput1_4.dll" {
+            owned.push("xinput1_4.dll".into());
+            vodka_dir.join("xinput1_4.dll")
+        } else if let Some(rel) = norm
+            .strip_prefix("mods/")
+            .or_else(|| norm.split_once("/mods/").map(|(_, r)| r))
+        {
+            if rel.is_empty() {
+                continue;
+            }
+            owned.push(format!("mods/{rel}"));
+            mods_dir.join(rel)
+        } else {
+            continue;
+        };
+
+        if let Some(parent) = dest.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        let mut out = fs::File::create(&dest)?;
+        io::copy(&mut entry, &mut out)?;
+        count += 1;
+    }
+
+    let _ = fs::remove_file(mods_dir.join("Kerosene.asi.disabled"));
+    let ver = version_hint.unwrap_or("latest");
+    let _ = record_mod_install(
+        vodka_dir,
+        "kerosene",
+        "Kerosene",
+        ver,
+        "zip",
+        Some("ACDevkit/Kerosene"),
+        owned,
+    );
+
+    let dedup_note = if moved.is_empty() {
+        String::new()
+    } else {
+        format!(" · 중복 파일 격리: {}", moved.join(", "))
+    };
+    Ok(format!(
+        "Kerosene({ver}) 공식 규격 설치 완료 ({count}개 파일, VODKA SDL3.dll 보존){dedup_note}"
+    ))
+}
+
+/// Official TrueKeys install rules:
+/// - Copy `truekeys.exe`, `truekeys.dll` beside `vodka.exe`
+/// - Preserve existing `truekeys.ini`
+/// - Automatically set `Enabled = 0` in VODKA `bindings.ini` to avoid KBM conflict
+fn install_truekeys_from_zip(
+    vodka_dir: &Path,
+    data_dir: Option<&Path>,
+    zip_path: &Path,
+    version_hint: Option<&str>,
+) -> Result<String> {
+    let file = fs::File::open(zip_path)?;
+    let mut archive = ZipArchive::new(file)?;
+    let mut owned = Vec::new();
+    let mut count = 0usize;
+
+    for i in 0..archive.len() {
+        let mut entry = archive.by_index(i)?;
+        if entry.is_dir() {
+            continue;
+        }
+        let norm = entry.name().replace('\\', "/");
+        let fname = Path::new(&norm)
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("");
+        if fname.eq_ignore_ascii_case("truekeys.exe") || fname.eq_ignore_ascii_case("truekeys.dll") {
+            let dst = vodka_dir.join(fname);
+            let mut out = fs::File::create(&dst)?;
+            io::copy(&mut entry, &mut out)?;
+            owned.push(fname.to_string());
+            count += 1;
+        }
+    }
+    if count == 0 {
+        bail!("ZIP 내부에서 truekeys.exe / truekeys.dll을 찾지 못했습니다.");
+    }
+    let _ = fs::remove_file(vodka_dir.join("truekeys.dll.disabled"));
+    let sync_msg = sync_vodka_bindings_for_truekeys(vodka_dir, data_dir, true)?;
+
+    let ver = version_hint.unwrap_or("latest");
+    let _ = record_mod_install(
+        vodka_dir,
+        "truekeys",
+        "TrueKeys",
+        ver,
+        "zip",
+        Some("FiveNine/truekeys"),
+        owned,
+    );
+    Ok(format!(
+        "TrueKeys({ver}) 설치 완료 (기존 truekeys.ini 보존) · {sync_msg}"
+    ))
+}
+
+/// Official Evail Speedometer install rules with VODKA version mismatch guard:
+/// - Check VODKA version matches zip filename unless forced
+/// - Run `evail-pack.exe` against `game_scarlett_master.exe` to generate `evail.bin`
+/// - Backup `vodka.exe` -> `vodka.exe.original` (if not already backed up)
+/// - Copy patched `vodka.exe` and `evail.bin` into `vodka_dir`
+fn install_evail_from_zip(
+    vodka_dir: &Path,
+    game_dir: Option<&Path>,
+    zip_path: &Path,
+    version_hint: Option<&str>,
+    force: bool,
+) -> Result<String> {
+    let zip_fname = zip_path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("");
+    if !force {
+        if let Some(vv) = detect_vodka_version(vodka_dir) {
+            let fl = zip_fname.to_ascii_lowercase();
+            if !fl.contains(&format!("vodka-v{vv}")) && !fl.contains(&vv) {
+                bail!(
+                    "VODKA 버전 불일치로 설치를 차단했습니다: 현재 VODKA v{vv}, ZIP 파일({zip_fname}). 호환되는 Evail 릴리스를 사용해 주세요."
+                );
+            }
+        }
+    }
+
+    let Some(gd) = game_dir else {
+        bail!("Evail Speedometer는 evail.bin 생성을 위해 게임 폴더(game_scarlett_master.exe) 지정이 필요합니다.");
+    };
+    let game_exe = gd.join("game_scarlett_master.exe");
+    if !game_exe.is_file() {
+        bail!("게임 폴더에서 game_scarlett_master.exe를 찾을 수 없습니다: {}", gd.display());
+    }
+
+    let stage = tempfile::tempdir()?;
+    let file = fs::File::open(zip_path)?;
+    let mut archive = ZipArchive::new(file)?;
+    let mut pack_exe: Option<PathBuf> = None;
+    let mut patched_vodka: Option<PathBuf> = None;
+
+    for i in 0..archive.len() {
+        let mut entry = archive.by_index(i)?;
+        if entry.is_dir() {
+            continue;
+        }
+        let norm = entry.name().replace('\\', "/");
+        let fname = Path::new(&norm)
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("");
+        if fname.eq_ignore_ascii_case("evail-pack.exe") || fname.eq_ignore_ascii_case("vodka.exe") {
+            let dst = stage.path().join(fname);
+            let mut out = fs::File::create(&dst)?;
+            io::copy(&mut entry, &mut out)?;
+            if fname.eq_ignore_ascii_case("evail-pack.exe") {
+                pack_exe = Some(dst);
+            } else {
+                patched_vodka = Some(dst);
+            }
+        }
+    }
+
+    let pack_exe = pack_exe.context("ZIP 내부에 evail-pack.exe가 없습니다.")?;
+    let patched_vodka = patched_vodka.context("ZIP 내부에 패치된 vodka.exe가 없습니다.")?;
+
+    let evail_bin_out = vodka_dir.join("evail.bin");
+    let mut cmd = Command::new(&pack_exe);
+    cmd.arg(&game_exe).arg(&evail_bin_out);
+    #[cfg(windows)]
+    cmd.creation_flags(CREATE_NO_WINDOW);
+    let output = cmd.output().context("evail-pack.exe 실행 실패")?;
+    if !output.status.success() || !evail_bin_out.is_file() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        bail!("evail.bin 생성 실패: {stderr}");
+    }
+
+    let vodka_exe = vodka_dir.join("vodka.exe");
+    let vodka_orig = vodka_dir.join("vodka.exe.original");
+    if vodka_exe.is_file() && !vodka_orig.is_file() {
+        fs::rename(&vodka_exe, &vodka_orig).context("vodka.exe.original 백업 실패")?;
+    }
+    fs::copy(&patched_vodka, &vodka_exe).context("패치된 vodka.exe 복사 실패")?;
+
+    let ver = version_hint.unwrap_or(zip_fname);
+    let _ = record_mod_install(
+        vodka_dir,
+        "evail_speedometer",
+        "Evail Speedometer",
+        ver,
+        "zip",
+        Some("evaildev/vodka-evail"),
+        vec!["evail.bin".into(), "vodka.exe".into()],
+    );
+    Ok(format!(
+        "Evail Speedometer({ver}) 설치 완료 (evail.bin 생성 + 원본 vodka.exe.original 백업)"
+    ))
+}
+
+/// Restore original `vodka.exe` and remove `evail.bin`.
+pub fn remove_evail_speedometer(vodka_dir: &Path) -> Result<String> {
+    let vodka_exe = vodka_dir.join("vodka.exe");
+    let vodka_orig = vodka_dir.join("vodka.exe.original");
+    let evail_bin = vodka_dir.join("evail.bin");
+    if vodka_orig.is_file() {
+        let _ = fs::remove_file(&vodka_exe);
+        fs::rename(&vodka_orig, &vodka_exe)?;
+    }
+    if evail_bin.is_file() {
+        let _ = fs::remove_file(&evail_bin);
+    }
+    Ok("Evail Speedometer를 제거하고 원본 vodka.exe를 복원했습니다.".into())
+}
+
+fn install_menyoo_from_zip(
+    vodka_dir: &Path,
+    zip_path: &Path,
+    version_hint: Option<&str>,
+) -> Result<String> {
+    // Preserve existing ko-KR.json and menyooConfig.ini
+    let ko_path = vodka_dir.join("menyooStuff").join("Language").join("ko-KR.json");
+    let saved_ko = fs::read(&ko_path).ok();
+    let cfg_path = vodka_dir.join("menyooStuff").join("menyooConfig.ini");
+    let saved_cfg = fs::read(&cfg_path).ok();
+
+    let file = fs::File::open(zip_path)?;
+    let mut archive = ZipArchive::new(file)?;
+    let mut count = 0usize;
+    let mods_dir = vodka_dir.join("mods");
+    fs::create_dir_all(&mods_dir)?;
+
+    for i in 0..archive.len() {
+        let mut entry = archive.by_index(i)?;
+        if entry.is_dir() {
+            continue;
+        }
+        let norm = entry.name().replace('\\', "/");
+        let lower = norm.to_ascii_lowercase();
+        let dest = if lower.ends_with("menyoo.asi") {
+            mods_dir.join("Menyoo.asi")
+        } else if let Some((_, rel)) = norm
+            .split_once("menyooStuff/")
+            .or_else(|| norm.split_once("menyoostuff/"))
+        {
+            if rel.is_empty() {
+                continue;
+            }
+            vodka_dir.join("menyooStuff").join(rel)
+        } else {
+            continue;
+        };
+        if let Some(p) = dest.parent() {
+            fs::create_dir_all(p)?;
+        }
+        let mut out = fs::File::create(&dest)?;
+        io::copy(&mut entry, &mut out)?;
+        count += 1;
+    }
+
+    if let Some(bytes) = saved_ko {
+        if let Some(p) = ko_path.parent() {
+            let _ = fs::create_dir_all(p);
+        }
+        let _ = fs::write(&ko_path, bytes);
+    }
+    if let Some(bytes) = saved_cfg {
+        let _ = fs::write(&cfg_path, bytes);
+    }
+
+    let ver = version_hint.unwrap_or("latest");
+    let _ = record_mod_install(
+        vodka_dir,
+        "menyoo",
+        "Menyoo DX12",
+        ver,
+        "zip",
+        Some("joeplenty/menyoo-dx12"),
+        vec!["mods/Menyoo.asi".into()],
+    );
+    Ok(format!(
+        "Menyoo DX12({ver}) 설치/업데이트 완료 ({count}개 파일, ko-KR.json·설정 보존)"
+    ))
+}
+
+fn install_optiscaler_from_zip(
+    vodka_dir: &Path,
+    zip_path: &Path,
+    version_hint: Option<&str>,
+) -> Result<String> {
+    let ini_path = vodka_dir.join("OptiScaler.ini");
+    let saved_ini = fs::read(&ini_path).ok();
+
+    let file = fs::File::open(zip_path)?;
+    let mut archive = ZipArchive::new(file)?;
+    let mut count = 0usize;
+
+    for i in 0..archive.len() {
+        let mut entry = archive.by_index(i)?;
+        if entry.is_dir() {
+            continue;
+        }
+        let norm = entry.name().replace('\\', "/");
+        let fname = Path::new(&norm)
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("");
+        if fname.eq_ignore_ascii_case("OptiScaler.dll") {
+            let mut out = fs::File::create(vodka_dir.join("dxgi.dll"))?;
+            io::copy(&mut entry, &mut out)?;
+            count += 1;
+        } else if fname.eq_ignore_ascii_case("OptiScaler.ini") && saved_ini.is_none() {
+            let mut out = fs::File::create(&ini_path)?;
+            io::copy(&mut entry, &mut out)?;
+            count += 1;
+        }
+    }
+    if let Some(bytes) = saved_ini {
+        let _ = fs::write(&ini_path, bytes);
+    }
+
+    let ver = version_hint.unwrap_or("latest");
+    let _ = record_mod_install(
+        vodka_dir,
+        "optiscaler",
+        "OptiScaler",
+        ver,
+        "zip",
+        Some("optiscaler/OptiScaler-nightly"),
+        vec!["dxgi.dll".into()],
+    );
+    Ok(format!(
+        "OptiScaler({ver}) 설치/업데이트 완료 ({count}개 파일, 기존 OptiScaler.ini 보존)"
+    ))
+}
+
+fn install_mfg_from_zip(
+    vodka_dir: &Path,
+    zip_path: &Path,
+    version_hint: Option<&str>,
+) -> Result<String> {
+    let plugins_dir = vodka_dir.join("OptiScaler").join("plugins");
+    fs::create_dir_all(&plugins_dir)?;
+    let file = fs::File::open(zip_path)?;
+    let mut archive = ZipArchive::new(file)?;
+    let mut count = 0usize;
+
+    for i in 0..archive.len() {
+        let mut entry = archive.by_index(i)?;
+        if entry.is_dir() {
+            continue;
+        }
+        let norm = entry.name().replace('\\', "/");
+        let fname = Path::new(&norm)
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("");
+        if fname.eq_ignore_ascii_case("MFGUnlocker.asi") {
+            let mut out = fs::File::create(plugins_dir.join("MFGUnlocker.asi"))?;
+            io::copy(&mut entry, &mut out)?;
+            count += 1;
+        }
+    }
+    if count == 0 {
+        bail!("ZIP 내부에서 MFGUnlocker.asi를 찾지 못했습니다.");
+    }
+    let ver = version_hint.unwrap_or("latest");
+    let _ = record_mod_install(
+        vodka_dir,
+        "mfg",
+        "MFG Unlocker",
+        ver,
+        "zip",
+        Some("dashdogy/MFG-Unlocker"),
+        vec!["OptiScaler/plugins/MFGUnlocker.asi".into()],
+    );
+    Ok(format!("MFG Unlocker({ver}) 설치/업데이트 완료"))
+}
+
+fn install_lucia_from_zip(
+    vodka_dir: &Path,
+    zip_path: &Path,
+    version_hint: Option<&str>,
+) -> Result<String> {
+    let target_dir = vodka_dir.join("tools").join("Lucia");
+    if target_dir.is_dir() {
+        let _ = fs::remove_dir_all(&target_dir);
+    }
+    fs::create_dir_all(&target_dir)?;
+
+    let file = fs::File::open(zip_path)?;
+    let mut archive = ZipArchive::new(file)?;
+    let mut count = 0usize;
+
+    for i in 0..archive.len() {
+        let mut entry = archive.by_index(i)?;
+        if entry.is_dir() {
+            continue;
+        }
+        let Some(rel) = entry.enclosed_name().map(|p| p.to_path_buf()) else {
+            continue;
+        };
+        let dst = target_dir.join(rel);
+        if let Some(p) = dst.parent() {
+            fs::create_dir_all(p)?;
+        }
+        let mut out = fs::File::create(&dst)?;
+        io::copy(&mut entry, &mut out)?;
+        count += 1;
+    }
+
+    let ver = version_hint.unwrap_or("R30.8");
+    let _ = record_mod_install(
+        vodka_dir,
+        "lucia",
+        "Lucia 회춘모드",
+        ver,
+        "zip",
+        None,
+        vec!["tools/Lucia".into()],
+    );
+    Ok(format!(
+        "Lucia 회춘모드({ver}) 압축 해제 완료 ({count}개 파일) — 이제 'Lucia 설치기 실행' 버튼으로 얼굴·텍스처를 선택해 적용할 수 있습니다."
+    ))
+}
+
+pub fn launch_lucia_installer(vodka_dir: &Path) -> Result<String> {
+    let lucia_dir = vodka_dir.join("tools").join("Lucia");
+    let Some(exe) = find_lucia_exe(&lucia_dir) else {
+        bail!("Lucia 설치기가 준비되지 않았습니다. 먼저 Lucia ZIP 파일을 업로드해 주세요.");
+    };
+    Command::new("cmd")
+        .args(["/C", "start", "", &exe.to_string_lossy()])
+        .spawn()
+        .with_context(|| format!("Lucia 설치기 실행 실패: {}", exe.display()))?;
+    Ok(format!("Lucia 설치기를 실행했습니다: {}", exe.display()))
+}
+
+fn install_custom_asi_from_zip(vodka_dir: &Path, zip_path: &Path) -> Result<String> {
+    let mods_dir = vodka_dir.join("mods");
+    fs::create_dir_all(&mods_dir)?;
+    let file = fs::File::open(zip_path)?;
+    let mut archive = ZipArchive::new(file)?;
+    let mut count = 0usize;
+
+    for i in 0..archive.len() {
+        let mut entry = archive.by_index(i)?;
+        if entry.is_dir() {
+            continue;
+        }
+        let norm = entry.name().replace('\\', "/");
+        let fname = Path::new(&norm)
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("");
+        // Protect shared ViceHook.dll if already installed
+        if fname.eq_ignore_ascii_case("vicehook.dll") && mods_dir.join("ViceHook.dll").is_file() {
+            continue;
+        }
+        let Some(rel) = entry.enclosed_name().map(|p| p.to_path_buf()) else {
+            continue;
+        };
+        let dst = mods_dir.join(rel);
+        if let Some(p) = dst.parent() {
+            fs::create_dir_all(p)?;
+        }
+        let mut out = fs::File::create(&dst)?;
+        io::copy(&mut entry, &mut out)?;
+        count += 1;
+    }
+    let _ = now_unix();
+    Ok(format!("커스텀 네이티브 모드 설치 완료 ({count}개 파일 → mods/)"))
+}

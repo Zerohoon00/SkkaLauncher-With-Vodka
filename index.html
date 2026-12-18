@@ -657,6 +657,46 @@
 
             <!-- 서브패널 1: 필수 코어 (원클릭 설치 + 구성요소 제어 + 버전 확인 SSOT) -->
             <div class="subpanel active" data-subtab-group="mods" data-subtab="core">
+              <!-- ZIP 드롭/업로드 자동 식별 설치 & 충돌 방지 카드 -->
+              <article class="card" id="slvk-zip-updater-card">
+                <div class="section-header">
+                  <div>
+                    <h3 class="section-title" style="margin: 0">모드 ZIP 자동 설치 · 업데이트 (공식 규격 · 충돌 방지)</h3>
+                    <p class="subtext">Vice-Kor-Sub, Kerosene, TrueKeys, Evail, VISE, Menyoo, OptiScaler, MFG, Lucia 또는 일반 .asi ZIP을 올리면 자동 식별해 공식 방식으로 설치해요.</p>
+                  </div>
+                  <div class="inline-actions">
+                    <button type="button" id="btn-slvk-pick-zip" class="btn btn-primary btn-sm">ZIP 파일 선택</button>
+                    <button type="button" id="btn-slvk-check-conflicts" class="btn btn-soft btn-sm">충돌 점검</button>
+                  </div>
+                </div>
+                <div id="slvk-zip-preview" class="subtext" style="margin-top: 8px; padding: 10px 12px; border-radius: 10px; background: var(--surface-2, rgba(255,255,255,0.04)); display: none;">
+                  <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
+                    <div>
+                      <strong id="slvk-zip-name">-</strong>
+                      <div id="slvk-zip-summary" class="subtext" style="margin-top:2px;">-</div>
+                      <div id="slvk-zip-warn" style="margin-top:4px; color: var(--danger, #f87171); font-size:12px;"></div>
+                    </div>
+                    <button type="button" id="btn-slvk-install-zip" class="btn btn-primary btn-sm">이 ZIP 설치 / 업데이트</button>
+                  </div>
+                </div>
+                <div id="slvk-conflict-box" style="margin-top: 10px; display: none;"></div>
+              </article>
+
+              <!-- 8종 기본 지원 모드 통합 관리 + GitHub 원격 자동 업데이트 -->
+              <article class="card" id="slvk-builtin-mods-card">
+                <div class="section-header">
+                  <div>
+                    <h3 class="section-title" style="margin: 0">기본 지원 모드 (8종) · 원격 자동 업데이트</h3>
+                    <p class="subtext">저장소가 있는 모드는 GitHub 최신 릴리스를 자동 확인·업데이트하며, 중복 로더와 설정 충돌을 자동으로 방지해요.</p>
+                  </div>
+                  <div class="inline-actions">
+                    <button type="button" id="btn-slvk-check-all-updates" class="btn btn-soft btn-sm">원격 업데이트 확인</button>
+                    <button type="button" id="btn-slvk-refresh-builtins" class="btn btn-ghost btn-sm">새로고침</button>
+                  </div>
+                </div>
+                <div id="slvk-builtin-mods-list" class="mod-list" style="margin-top: 10px;"></div>
+              </article>
+
               <article class="card cta-card">
                 <div class="cta-header">
                   <h2 id="install-headline" class="headline">필수 구성요소를 한 번에 설치할 수 있어요</h2>
@@ -750,81 +790,67 @@
               </article>
             </div>
 
-            <!-- 서브패널 2: 한국어 음성 자막 (Veyra RadioSub + GTA6-Kor-Sub + ReShade) -->
+            <!-- 서브패널 2: 한국어 자막 (Vice-Kor-Sub 3.3.0 네이티브 + VISE 0.7.1+) -->
             <div class="subpanel" data-subtab-group="mods" data-subtab="kor-sub" hidden>
-              <article id="veyra-card" class="card">
+              <article id="vice-kor-sub-card" class="card">
                 <div class="section-header">
                   <div>
-                    <h3 class="section-title" style="margin: 0">한국어 음성 자막 (Veyra RadioSub + GTA6-Kor-Sub)</h3>
-                    <p class="subtext">Veyra 2.2.5 RadioSub 판 + 한국어 DB + GTA6-Kor-Sub(kosub.addon64)를 설치하며, OptiScaler 공식 <code>LoadReshade=true</code> 방식으로 크래시 없이 루트 애드온을 인식해요.</p>
+                    <h3 class="section-title" style="margin: 0">한국어 자막 (Vice-Kor-Sub 3.3.0 네이티브)</h3>
+                    <p class="subtext">VISE 0.7.1+ 기반 네이티브 플러그인(<code>plugins/ViceSubNative.asi</code>)으로 외부 오버레이 없이 깔끔하게 한국어 자막을 표시해요.</p>
                   </div>
-                  <button type="button" id="btn-veyra-refresh" class="btn btn-ghost btn-sm">새로고침</button>
+                  <button type="button" id="btn-vks-refresh" class="btn btn-ghost btn-sm">새로고침</button>
                 </div>
 
-                <div id="veyra-status-box" class="veyra-status-box">
+                <div class="veyra-status-box">
                   <div class="veyra-status-row">
-                    <span class="veyra-status-label">Veyra RadioSub</span>
-                    <span id="veyra-chip-app" class="veyra-chip" data-state="unknown">확인 중...</span>
-                  </div>
-                  <div class="veyra-status-row">
-                    <span class="veyra-status-label">한국어 DB · 경찰 데이터</span>
-                    <span id="veyra-chip-db" class="veyra-chip" data-state="unknown">확인 중...</span>
+                    <span class="veyra-status-label">VISE 런타임 (0.7.1+)</span>
+                    <span id="vks-chip-vise" class="veyra-chip" data-state="unknown">확인 중...</span>
                   </div>
                   <div class="veyra-status-row">
-                    <span class="veyra-status-label">ReShade · kosub 애드온</span>
-                    <span id="veyra-chip-reshade" class="veyra-chip" data-state="unknown">확인 중...</span>
+                    <span class="veyra-status-label">Vice-Kor-Sub 자막 플러그인</span>
+                    <span id="vks-chip-sub" class="veyra-chip" data-state="unknown">확인 중...</span>
                   </div>
-                  <div class="veyra-status-row veyra-status-row-compat">
-                    <span class="veyra-status-label">OptiScaler · Menyoo 공존</span>
-                    <span id="veyra-chip-compat" class="veyra-chip" data-state="unknown">확인 중...</span>
-                  </div>
-                </div>
-
-                <div class="veyra-channel-bar">
-                  <span class="veyra-channel-title">적용 자막 채널</span>
-                  <label class="veyra-check"><input id="veyra-ch-npc" type="checkbox" checked /><span>NPC 대화</span></label>
-                  <label class="veyra-check"><input id="veyra-ch-police" type="checkbox" checked /><span>경찰 무전 + HUD</span></label>
-                  <label class="veyra-check"><input id="veyra-ch-radio" type="checkbox" /><span>라디오</span></label>
-                  <label class="veyra-check"><input id="veyra-ch-music" type="checkbox" /><span>음악 가사</span></label>
-                </div>
-
-                <div id="veyra-progress-box" class="shader-progress-box hidden">
-                  <div class="shader-progress-head">
-                    <span id="veyra-progress-label" class="shader-progress-label">Veyra 다운로드 준비 중...</span>
-                    <span id="veyra-progress-pct" class="shader-progress-pct">0%</span>
-                  </div>
-                  <div class="shader-progress-track">
-                    <div id="veyra-progress-fill" class="shader-progress-fill" style="width: 0%"></div>
+                  <div class="veyra-status-row">
+                    <span class="veyra-status-label">노래 가사 DB (lyrics.tsv)</span>
+                    <span id="vks-chip-lyrics" class="veyra-chip" data-state="unknown">확인 중...</span>
                   </div>
                 </div>
 
-                <div class="veyra-controls-grid">
-                  <div class="veyra-inline-row">
-                    <select id="veyra-vendor" class="input-field" style="width: 210px; height: 34px; font-size: 12.5px">
-                      <option value="NVIDIA" selected>NVIDIA GPU (RadioSub 판)</option>
-                      <option value="AMD">AMD GPU (RadioSub 판)</option>
-                    </select>
-                    <button type="button" id="btn-veyra-install" class="btn btn-primary btn-sm">1. Veyra 2.2.5 RadioSub 자동 설치</button>
-                  </div>
+                <div class="inline-actions wrap" style="margin-top: 12px;">
+                  <button type="button" id="btn-vks-install-vise" class="btn btn-soft btn-sm">1. VISE 0.7.1+ 자동 설치/업데이트</button>
+                  <button type="button" id="btn-vks-install-zip" class="btn btn-primary btn-sm">2. Vice-Kor-Sub ZIP 설치/업데이트</button>
+                  <button type="button" id="btn-vks-toggle" class="btn btn-soft btn-sm">자막 켜기/끄기</button>
+                  <button type="button" id="btn-vks-import-lyrics" class="btn btn-soft btn-sm">노래 가사(.tsv) 연결</button>
+                  <button type="button" id="btn-vks-restore" class="btn btn-ghost btn-sm">제거 / 이전 복원</button>
+                </div>
+              </article>
 
-                  <div class="veyra-inline-row">
-                    <button type="button" id="btn-veyra-install-db-file" class="btn btn-soft btn-sm">2. DB 파일 적용 (ZIP/DB)</button>
-                    <button type="button" id="btn-veyra-install-db-dir" class="btn btn-soft btn-sm">폴더로 적용</button>
-                    <button type="button" id="btn-veyra-prepare-police" class="btn btn-soft btn-sm">경찰 데이터 풀기 (약 5GB)</button>
+              <article class="card" id="vks-settings-card">
+                <div class="section-header">
+                  <div>
+                    <h3 class="section-title" style="margin: 0">Vice-Kor-Sub 자막 표시 설정 (settings.ini)</h3>
+                    <p class="subtext">대사·라디오·경찰 무전·가사 채널과 글자 크기, 위치, 투명도를 바로 조정할 수 있어요.</p>
                   </div>
+                  <button type="button" id="btn-vks-save-settings" class="btn btn-primary btn-sm">설정 저장</button>
+                </div>
 
-                  <div class="veyra-inline-row">
-                    <button type="button" id="btn-veyra-install-reshade-file" class="btn btn-soft btn-sm">3. GTA6-Kor-Sub / ReShade 설치 (ZIP)</button>
-                    <button type="button" id="btn-veyra-install-reshade-dir" class="btn btn-soft btn-sm">폴더로 설치</button>
-                  </div>
+                <div class="veyra-channel-bar" style="margin-top: 10px;">
+                  <span class="veyra-channel-title">표시 채널</span>
+                  <label class="veyra-check"><input id="vks-opt-enabled" type="checkbox" checked /><span>자막 전체</span></label>
+                  <label class="veyra-check"><input id="vks-opt-dual" type="checkbox" checked /><span>동시 화자</span></label>
+                  <label class="veyra-check"><input id="vks-opt-radio" type="checkbox" checked /><span>라디오</span></label>
+                  <label class="veyra-check"><input id="vks-opt-dispatch" type="checkbox" checked /><span>경찰 무전</span></label>
+                  <label class="veyra-check"><input id="vks-opt-lyrics" type="checkbox" checked /><span>노래 가사</span></label>
+                  <label class="veyra-check"><input id="vks-opt-backdrop" type="checkbox" /><span>배경 박스</span></label>
+                </div>
 
-                  <div class="veyra-footer-actions">
-                    <div class="inline-actions wrap">
-                      <button type="button" id="btn-veyra-toggle-reshade" class="btn btn-soft btn-sm">ReShade 켜기/끄기</button>
-                      <button type="button" id="btn-veyra-fix-compat" class="btn btn-soft btn-sm">OptiScaler 공존 자동 수정</button>
-                    </div>
-                    <button type="button" id="btn-veyra-launch" class="btn btn-primary btn-sm">Veyra 자막기 실행</button>
-                  </div>
+                <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin-top: 12px;">
+                  <label class="subtext">글자 크기 (Size)<input id="vks-opt-size" type="number" min="10" max="64" value="26" class="input-field" style="width:100%; margin-top:4px;" /></label>
+                  <label class="subtext">가로 위치 X (%)<input id="vks-opt-x" type="number" min="0" max="100" value="50" class="input-field" style="width:100%; margin-top:4px;" /></label>
+                  <label class="subtext">세로 위치 Y (%)<input id="vks-opt-y" type="number" min="0" max="100" value="92" class="input-field" style="width:100%; margin-top:4px;" /></label>
+                  <label class="subtext">투명도 (0~100)<input id="vks-opt-opacity" type="number" min="0" max="100" value="100" class="input-field" style="width:100%; margin-top:4px;" /></label>
+                  <label class="subtext">외곽선 (0~100)<input id="vks-opt-outline" type="number" min="0" max="100" value="60" class="input-field" style="width:100%; margin-top:4px;" /></label>
+                  <label class="subtext">유지 시간 (ms)<input id="vks-opt-hold" type="number" min="500" max="15000" step="250" value="3000" class="input-field" style="width:100%; margin-top:4px;" /></label>
                 </div>
               </article>
             </div>
@@ -1013,21 +1039,63 @@
             </div>
           </section>
 
-          <!-- 탭: 키마 조작 (VODKA bindings.ini 1:1 + 내보내기/가져오기) -->
+          <!-- 탭: 키마 조작 (VODKA bindings.ini + TrueKeys 갤산 바인딩 + 모드별 단축키) -->
           <section id="panel-kbm" class="tab-panel" role="tabpanel">
-            <article class="card">
-              <div class="gfx-header">
-                <div>
-                  <h3 class="section-title" style="margin: 0">VODKA 내장 키보드 / 마우스 조작</h3>
-                  <p class="subtext">bindings.ini 설정을 그대로 불러오거나 다른 사람과 공유할 수 있어요.</p>
+            <div class="subtab-bar" data-subtab-group="kbm" role="tablist" aria-label="조작 설정 분류">
+              <button type="button" class="subtab-btn active" data-subtab="vodka-kbm" role="tab" aria-selected="true">VODKA 기본 키마</button>
+              <button type="button" class="subtab-btn" data-subtab="truekeys" role="tab" aria-selected="false">TrueKeys (갤산 바인딩)</button>
+              <button type="button" class="subtab-btn" data-subtab="mod-hotkeys" role="tab" aria-selected="false">모드별 단축키</button>
+            </div>
+
+            <!-- KBM 서브패널 1: VODKA 기본 키마 -->
+            <div class="subpanel active" data-subtab-group="kbm" data-subtab="vodka-kbm">
+              <article class="card">
+                <div class="gfx-header">
+                  <div>
+                    <h3 class="section-title" style="margin: 0">VODKA 내장 키보드 / 마우스 조작</h3>
+                    <p class="subtext">bindings.ini 설정을 그대로 불러오거나 다른 사람과 공유할 수 있어요. (TrueKeys 사용 시 자동으로 Enabled = 0으로 전환됩니다)</p>
+                  </div>
+                  <div class="gfx-header-actions">
+                    <button type="button" id="btn-kbm-export" class="btn btn-soft btn-sm">내보내기</button>
+                    <button type="button" id="btn-kbm-import" class="btn btn-primary btn-sm">가져오기</button>
+                  </div>
                 </div>
-                <div class="gfx-header-actions">
-                  <button type="button" id="btn-kbm-export" class="btn btn-soft btn-sm">내보내기</button>
-                  <button type="button" id="btn-kbm-import" class="btn btn-primary btn-sm">가져오기</button>
+              </article>
+              <div id="kbm-root" class="mod-list"></div>
+            </div>
+
+            <!-- KBM 서브패널 2: TrueKeys & 갤산 바인딩 -->
+            <div class="subpanel" data-subtab-group="kbm" data-subtab="truekeys" hidden>
+              <article class="card">
+                <div class="section-header">
+                  <div>
+                    <h3 class="section-title" style="margin: 0">TrueKeys 네이티브 키마 · 갤산 바인딩 설정</h3>
+                    <p id="tk-status-text" class="subtext">상태 확인 중...</p>
+                  </div>
+                  <div class="inline-actions wrap">
+                    <button type="button" id="btn-tk-toggle" class="btn btn-soft btn-sm">TrueKeys 켜기/끄기</button>
+                    <button type="button" id="btn-tk-apply-gall" class="btn btn-primary btn-sm">갤산 바인딩 적용</button>
+                    <button type="button" id="btn-tk-import-ini" class="btn btn-soft btn-sm">외부 INI 불러오기</button>
+                    <button type="button" id="btn-tk-save-raw" class="btn btn-primary btn-sm">truekeys.ini 저장</button>
+                  </div>
                 </div>
-              </div>
-            </article>
-            <div id="kbm-root" class="mod-list"></div>
+                <textarea id="tk-raw-editor" rows="18" spellcheck="false" style="width:100%; margin-top:12px; font-family:monospace; font-size:12.5px; padding:10px; border-radius:10px; border:1px solid var(--border, rgba(255,255,255,0.12)); background:var(--surface-2, rgba(0,0,0,0.25)); color:inherit;"></textarea>
+              </article>
+            </div>
+
+            <!-- KBM 서브패널 3: 모드별 단축키 -->
+            <div class="subpanel" data-subtab-group="kbm" data-subtab="mod-hotkeys" hidden>
+              <article class="card">
+                <div class="section-header">
+                  <div>
+                    <h3 class="section-title" style="margin: 0">모드별 메뉴 · 오버레이 단축키</h3>
+                    <p class="subtext">설치된 모드(Menyoo, Kerosene, OptiScaler, ReShade, Evail)의 열기 단축키를 한 곳에서 변경하고 중복 충돌을 확인해요.</p>
+                  </div>
+                  <button type="button" id="btn-mod-hotkeys-refresh" class="btn btn-ghost btn-sm">새로고침</button>
+                </div>
+                <div id="mod-hotkeys-list" class="mod-list" style="margin-top: 12px;"></div>
+              </article>
+            </div>
           </section>
 
           <!-- 탭: 세이브 -->

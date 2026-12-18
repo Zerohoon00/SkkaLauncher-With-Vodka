@@ -4,11 +4,16 @@ mod addon_installer;
 mod extras;
 mod kbm;
 mod mfg_config;
+mod mod_keybinds;
+mod mod_registry;
+mod mod_updater;
 mod mods;
 mod pc_check;
+mod profiles;
 mod settings_ini;
 mod slvk_tools;
 mod veyra_sub;
+mod vice_kor_sub;
 mod vodka_direct;
 mod vodka_extras;
 mod vodka_runtimes;
@@ -2650,6 +2655,238 @@ fn open_url(url: String) -> Result<(), String> {
     mods::open_url(&url).map_err(|e| e.to_string())
 }
 
+// --- Phase 1: VODKA 0.7.7 Shareable Profiles ---
+#[tauri::command]
+fn list_vodka_profiles() -> Result<profiles::ProfilesState, String> {
+    profiles::list_profiles().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn save_vodka_profile(name: String, data_dir: String) -> Result<profiles::ProfilesState, String> {
+    profiles::save_current_as_profile(&name, Path::new(data_dir.trim())).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn switch_vodka_profile(name: String, data_dir: String) -> Result<profiles::ProfilesState, String> {
+    profiles::switch_profile(&name, Path::new(data_dir.trim())).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn rename_vodka_profile(old_name: String, new_name: String) -> Result<profiles::ProfilesState, String> {
+    profiles::rename_profile(&old_name, &new_name).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn delete_vodka_profile(name: String, data_dir: String) -> Result<profiles::ProfilesState, String> {
+    profiles::delete_profile(&name, Path::new(data_dir.trim())).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn export_vodka_profile(name: String, dest_path: String, data_dir: String) -> Result<String, String> {
+    profiles::export_profile(&name, Path::new(dest_path.trim()), Path::new(data_dir.trim()))
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn import_vodka_profile(src_path: String, data_dir: String) -> Result<profiles::ProfilesState, String> {
+    profiles::import_profile(Path::new(src_path.trim()), Path::new(data_dir.trim()))
+        .map_err(|e| e.to_string())
+}
+
+// --- Phase 2 & 3: Unified Built-in Mod Registry, Conflict Guard, GitHub & ZIP Auto-Updater ---
+#[tauri::command]
+fn list_builtin_mods(vodka_dir: String) -> Vec<mod_registry::BuiltinModStatus> {
+    mod_registry::list_builtin_mods_status(Path::new(vodka_dir.trim()))
+}
+
+#[tauri::command]
+fn check_mod_conflicts(vodka_dir: String, data_dir: Option<String>) -> Vec<mod_registry::ModConflictItem> {
+    let dd = data_dir.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(Path::new);
+    mod_registry::check_mod_conflicts(Path::new(vodka_dir.trim()), dd)
+}
+
+#[tauri::command]
+fn auto_fix_mod_conflicts(vodka_dir: String, data_dir: Option<String>) -> Result<Vec<String>, String> {
+    let dd = data_dir.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(Path::new);
+    mod_registry::auto_fix_mod_conflicts(Path::new(vodka_dir.trim()), dd).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn check_all_builtin_updates(vodka_dir: String) -> Vec<mod_updater::BuiltinUpdateInfo> {
+    tauri::async_runtime::spawn_blocking(move || {
+        mod_updater::check_all_builtin_updates(Path::new(vodka_dir.trim()))
+    })
+    .await
+    .unwrap_or_default()
+}
+
+#[tauri::command]
+async fn install_builtin_mod_online(
+    vodka_dir: String,
+    game_dir: Option<String>,
+    data_dir: Option<String>,
+    id: String,
+) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let gd = game_dir.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(Path::new);
+        let dd = data_dir.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(Path::new);
+        mod_updater::install_builtin_mod_online(Path::new(vodka_dir.trim()), gd, dd, &id)
+            .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+fn inspect_mod_zip(vodka_dir: String, zip_path: String) -> Result<mod_updater::ZipInspectResult, String> {
+    mod_updater::inspect_mod_zip(Path::new(vodka_dir.trim()), Path::new(zip_path.trim()))
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn install_mod_from_zip(
+    vodka_dir: String,
+    game_dir: Option<String>,
+    data_dir: Option<String>,
+    zip_path: String,
+    force_evail_version: Option<bool>,
+) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let gd = game_dir.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(Path::new);
+        let dd = data_dir.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(Path::new);
+        mod_updater::install_mod_from_zip(
+            Path::new(vodka_dir.trim()),
+            gd,
+            dd,
+            Path::new(zip_path.trim()),
+            force_evail_version.unwrap_or(false),
+        )
+        .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+fn remove_evail_speedometer(vodka_dir: String) -> Result<String, String> {
+    mod_updater::remove_evail_speedometer(Path::new(vodka_dir.trim())).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn launch_lucia_installer(vodka_dir: String) -> Result<String, String> {
+    mod_updater::launch_lucia_installer(Path::new(vodka_dir.trim())).map_err(|e| e.to_string())
+}
+
+// --- Phase 4: Vice-Kor-Sub 3.3.0 Native Korean Subtitles ---
+#[tauri::command]
+fn get_vice_kor_sub_status(vodka_dir: String) -> vice_kor_sub::ViceKorSubStatus {
+    vice_kor_sub::get_status(Path::new(vodka_dir.trim()))
+}
+
+#[tauri::command]
+async fn ensure_vise_online(vodka_dir: String, force_update: Option<bool>) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        vice_kor_sub::ensure_vise_online(Path::new(vodka_dir.trim()), force_update.unwrap_or(false))
+            .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn install_vice_kor_sub_zip(
+    vodka_dir: String,
+    zip_path: String,
+    auto_install_vise: Option<bool>,
+) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        vice_kor_sub::install_from_zip(
+            Path::new(vodka_dir.trim()),
+            Path::new(zip_path.trim()),
+            auto_install_vise.unwrap_or(true),
+        )
+        .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+fn toggle_vice_kor_sub(vodka_dir: String, enable: bool) -> Result<String, String> {
+    vice_kor_sub::toggle_enabled(Path::new(vodka_dir.trim()), enable).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn restore_vice_kor_sub(vodka_dir: String) -> Result<String, String> {
+    vice_kor_sub::restore_or_remove(Path::new(vodka_dir.trim())).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn import_vice_kor_sub_lyrics(vodka_dir: String, src_path: String) -> Result<String, String> {
+    vice_kor_sub::import_lyrics_file(Path::new(vodka_dir.trim()), Path::new(src_path.trim()))
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn get_vice_kor_sub_settings(vodka_dir: String) -> Result<vice_kor_sub::ViceSubSettings, String> {
+    vice_kor_sub::load_settings(Path::new(vodka_dir.trim())).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn save_vice_kor_sub_settings(
+    vodka_dir: String,
+    settings: vice_kor_sub::ViceSubSettings,
+) -> Result<String, String> {
+    vice_kor_sub::save_settings(Path::new(vodka_dir.trim()), &settings).map_err(|e| e.to_string())
+}
+
+// --- Phase 5: TrueKeys (Gall preset) & Unified Mod Hotkeys ---
+#[tauri::command]
+fn get_truekeys_config(vodka_dir: String) -> Result<mod_keybinds::TrueKeysConfigPayload, String> {
+    mod_keybinds::get_truekeys_config(Path::new(vodka_dir.trim())).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn save_truekeys_raw(vodka_dir: String, raw_text: String) -> Result<String, String> {
+    mod_keybinds::save_truekeys_raw(Path::new(vodka_dir.trim()), &raw_text)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn apply_truekeys_gall_preset(vodka_dir: String, data_dir: Option<String>) -> Result<String, String> {
+    let dd = data_dir.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(Path::new);
+    mod_keybinds::apply_truekeys_gall_preset(Path::new(vodka_dir.trim()), dd)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn import_truekeys_ini(vodka_dir: String, src_path: String) -> Result<String, String> {
+    mod_keybinds::import_truekeys_ini(Path::new(vodka_dir.trim()), Path::new(src_path.trim()))
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn toggle_truekeys(
+    vodka_dir: String,
+    data_dir: Option<String>,
+    enable: bool,
+) -> Result<String, String> {
+    let dd = data_dir.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(Path::new);
+    mod_keybinds::toggle_truekeys(Path::new(vodka_dir.trim()), dd, enable)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn get_all_mod_hotkeys(vodka_dir: String) -> Vec<mod_keybinds::ModHotkeyEntry> {
+    mod_keybinds::get_all_mod_hotkeys(Path::new(vodka_dir.trim()))
+}
+
+#[tauri::command]
+fn save_mod_hotkey(vodka_dir: String, mod_id: String, key_name: String) -> Result<String, String> {
+    mod_keybinds::save_mod_hotkey(Path::new(vodka_dir.trim()), &mod_id, &key_name)
+        .map_err(|e| e.to_string())
+}
+
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
@@ -2817,6 +3054,37 @@ fn main() {
             get_pc_specs,
             launch_official_vodka_launcher,
             open_url,
+            list_vodka_profiles,
+            save_vodka_profile,
+            switch_vodka_profile,
+            rename_vodka_profile,
+            delete_vodka_profile,
+            export_vodka_profile,
+            import_vodka_profile,
+            list_builtin_mods,
+            check_mod_conflicts,
+            auto_fix_mod_conflicts,
+            check_all_builtin_updates,
+            install_builtin_mod_online,
+            inspect_mod_zip,
+            install_mod_from_zip,
+            remove_evail_speedometer,
+            launch_lucia_installer,
+            get_vice_kor_sub_status,
+            ensure_vise_online,
+            install_vice_kor_sub_zip,
+            toggle_vice_kor_sub,
+            restore_vice_kor_sub,
+            import_vice_kor_sub_lyrics,
+            get_vice_kor_sub_settings,
+            save_vice_kor_sub_settings,
+            get_truekeys_config,
+            save_truekeys_raw,
+            apply_truekeys_gall_preset,
+            import_truekeys_ini,
+            toggle_truekeys,
+            get_all_mod_hotkeys,
+            save_mod_hotkey,
         ])
         .run(tauri::generate_context!())
         .expect("error while running SkkaLauncher With Vodka");

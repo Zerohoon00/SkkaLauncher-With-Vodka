@@ -15,3 +15,8 @@
 ## ADR-003: Thin Command Wrappers in `main.rs`
 - **Context**: `src-tauri/src/main.rs` is already 2,823L with ~100 commands.
 - **Decision**: Put new business logic in domain `.rs` modules; keep `main.rs` as thin IPC wrappers only.
+
+## ADR-004: Build `../dist` Before `cargo check` in CI
+- **Context**: Tauri v2 `custom-protocol` default feature makes `generate_context!()` require `../dist`.
+- **Decision**: Run `npm run build` (`tsc --noEmit && vite build`) before `cargo check` in `check.yml`.
+- **Impact**: Prevents false CI failures in `check.yml` while still skipping heavy Rust release bundling.
