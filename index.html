@@ -649,19 +649,19 @@
           <!-- 통합 탭: 모드 · 런타임 (필수 코어 / 한국어 자막 / 모드 관리 / 런타임 DLL) -->
           <section id="panel-mods" class="tab-panel" role="tabpanel">
             <div class="subtab-bar" data-subtab-group="mods" role="tablist" aria-label="모드 및 런타임 분류">
-              <button type="button" class="subtab-btn active" data-subtab="core" role="tab" aria-selected="true">필수 코어</button>
+              <button type="button" class="subtab-btn active" data-subtab="core" role="tab" aria-selected="true">편하게 모드 설치</button>
               <button type="button" class="subtab-btn" data-subtab="kor-sub" role="tab" aria-selected="false">한국어 자막</button>
               <button type="button" class="subtab-btn" data-subtab="manage" role="tab" aria-selected="false">모드 관리</button>
               <button type="button" class="subtab-btn" data-subtab="runtimes" role="tab" aria-selected="false">런타임 DLL</button>
             </div>
 
-            <!-- 서브패널 1: 필수 코어 · 기본 지원 모드 통합 관리 -->
+            <!-- 서브패널 1: 편하게 모드 설치 (8종 통합 관리) -->
             <div class="subpanel active" data-subtab-group="mods" data-subtab="core">
               <article class="card slvk-mods-hub" id="slvk-unified-mods-card">
                 <div class="slvk-hub-header">
                   <div>
-                    <h2 class="slvk-hub-title">모드 통합 관리</h2>
-                    <p class="slvk-hub-desc">초록색은 켜짐(활성), 빨간색은 꺼짐(비활성) 상태예요. ZIP·7z 파일을 올려서 바로 설치하거나 원격 업데이트할 수 있어요.</p>
+                    <h2 class="slvk-hub-title">편하게 모드 설치</h2>
+                    <p class="slvk-hub-desc">초록색은 켜짐(활성), 빨간색은 꺼짐(비활성) 상태예요. 클릭 한 번으로 설치·켜기/끄기·제거·원격 업데이트를 할 수 있어요.</p>
                   </div>
                   <div class="slvk-hub-actions">
                     <button type="button" id="btn-slvk-pick-zip" class="btn btn-primary btn-sm">ZIP·7z 설치</button>
@@ -683,8 +683,6 @@
                 </div>
                 <div id="slvk-conflict-box" style="display: none;"></div>
 
-                <!-- 섹션 1: 필수 코어 -->
-                <div class="slvk-group-label">필수 코어</div>
                 <ul class="mod-tile-list">
                   <li id="row-mod-menyoo" class="mod-tile" data-state="uninstalled">
                     <div class="mod-tile-main">
@@ -749,8 +747,6 @@
                   </li>
                 </ul>
 
-                <!-- 섹션 2: 기본 지원 모드 -->
-                <div class="slvk-group-label" style="margin-top: 18px;">기본 지원 모드</div>
                 <ul id="slvk-extra-builtin-list" class="mod-tile-list"></ul>
               </article>
             </div>
@@ -1122,7 +1118,7 @@
                 <div class="slvk-hub-header">
                   <div>
                     <h2 class="slvk-hub-title">모드별 전체 단축키 설정</h2>
-                    <p class="slvk-hub-desc">모드를 펼쳐 키 입력 칸을 클릭하고 원하는 키를 누르면 별도 저장 버튼 없이 바로 실시간 저장돼요. (해제: Esc · 자동: auto)</p>
+                    <p class="slvk-hub-desc">모드를 펼쳐 키 입력 칸을 클릭하고 원하는 키를 누르면 바로 실시간 저장돼요. 안 쓰는 키는 오른쪽 '해제' 버튼이나 Esc 키로 없앨 수 있어요.</p>
                   </div>
                   <div class="slvk-hub-actions">
                     <button type="button" id="btn-hk-expand-all" class="btn btn-soft btn-sm">모두 펼치기</button>

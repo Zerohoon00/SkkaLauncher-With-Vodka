@@ -2778,6 +2778,22 @@ fn toggle_kerosene(vodka_dir: String, enable: bool) -> Result<String, String> {
 }
 
 #[tauri::command]
+fn toggle_evail_speedometer(vodka_dir: String, enable: bool) -> Result<String, String> {
+    mod_updater::toggle_evail_speedometer(Path::new(vodka_dir.trim()), enable)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn remove_builtin_mod(
+    vodka_dir: String,
+    data_dir: Option<String>,
+    id: String,
+) -> Result<String, String> {
+    let dd = data_dir.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(Path::new);
+    mod_updater::remove_builtin_mod(Path::new(vodka_dir.trim()), dd, &id).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 fn launch_lucia_installer(vodka_dir: String) -> Result<String, String> {
     mod_updater::launch_lucia_installer(Path::new(vodka_dir.trim())).map_err(|e| e.to_string())
 }
@@ -3122,6 +3138,8 @@ fn main() {
             install_mod_from_zip,
             remove_evail_speedometer,
             toggle_kerosene,
+            toggle_evail_speedometer,
+            remove_builtin_mod,
             launch_lucia_installer,
             get_vice_kor_sub_status,
             ensure_vise_online,

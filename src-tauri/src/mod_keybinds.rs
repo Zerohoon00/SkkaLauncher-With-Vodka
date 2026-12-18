@@ -320,7 +320,11 @@ pub fn toggle_truekeys(
 /// Convert Windows Virtual-Key decimal/hex code to human-readable key name.
 fn vk_to_name(vk: &str) -> String {
     let trimmed = vk.trim();
-    if trimmed.is_empty() || trimmed == "0" || trimmed.eq_ignore_ascii_case("none") {
+    if trimmed.is_empty()
+        || trimmed == "0"
+        || trimmed.eq_ignore_ascii_case("none")
+        || trimmed.eq_ignore_ascii_case("auto")
+    {
         return "없음".into();
     }
     let parsed = if let Some(hex) = trimmed
@@ -806,13 +810,9 @@ pub fn save_mod_hotkey(
             let path = vodka_dir.join("OptiScaler.ini");
             let k = key_id.filter(|s| !s.is_empty()).unwrap_or("ShortcutKey");
             let sec = section.filter(|s| !s.is_empty()).unwrap_or("Menu");
-            if clean.eq_ignore_ascii_case("auto") {
-                write_ini_key(&path, sec, k, "auto")?;
-            } else {
-                let vk = name_to_vk(clean)
-                    .context("지원되는 키 이름(Insert, Home, PageUp, F1~F12, auto, 없음 등)을 입력해 주세요.")?;
-                write_ini_key(&path, sec, k, &vk.to_string())?;
-            }
+            let vk = name_to_vk(clean)
+                .context("지원되는 키 이름(Insert, Home, PageUp, F1~F12, 없음 등)을 입력해 주세요.")?;
+            write_ini_key(&path, sec, k, &vk.to_string())?;
         }
         "reshade" => {
             let vk = name_to_vk(clean)

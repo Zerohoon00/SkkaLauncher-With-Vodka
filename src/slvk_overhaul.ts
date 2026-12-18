@@ -392,9 +392,12 @@ export function setupSlvkOverhaul(ctx: SlvkOverhaulCtx) {
           } else if (m.id === "truekeys" && m.installed) {
             extraBtns += `<button type="button" class="btn btn-sm ${m.enabled ? "btn-state-off" : "btn-state-on"}" data-slvk-act="toggle-tk" data-enable="${m.enabled ? "0" : "1"}">${m.enabled ? "끄기" : "켜기"}</button>`;
           } else if (m.id === "vice_kor_sub") {
+            if (m.installed) {
+              extraBtns += `<button type="button" class="btn btn-sm ${m.enabled ? "btn-state-off" : "btn-state-on"}" data-slvk-act="toggle-vks" data-enable="${m.enabled ? "0" : "1"}">${m.enabled ? "끄기" : "켜기"}</button>`;
+            }
             extraBtns += `<button type="button" class="btn btn-soft btn-sm" data-slvk-act="goto-korsub">자막 설정</button>`;
           } else if (m.id === "evail_speedometer" && m.installed) {
-            extraBtns += `<button type="button" class="btn btn-danger-soft btn-sm" data-slvk-act="remove-evail">원본 복원</button>`;
+            extraBtns += `<button type="button" class="btn btn-sm ${m.enabled ? "btn-state-off" : "btn-state-on"}" data-slvk-act="toggle-evail" data-enable="${m.enabled ? "0" : "1"}">${m.enabled ? "끄기" : "켜기"}</button>`;
           } else if (m.id === "lucia") {
             if (m.installed) {
               extraBtns += `<button type="button" class="btn btn-primary btn-sm" data-slvk-act="launch-lucia">설치기 실행</button>`;
@@ -407,6 +410,9 @@ export function setupSlvkOverhaul(ctx: SlvkOverhaulCtx) {
             : "";
           const repoBtn = m.repo
             ? `<button type="button" class="btn btn-ghost btn-sm" data-slvk-act="open-repo" data-repo="${escHtml(m.repo)}">저장소</button>`
+            : "";
+          const removeBtn = m.installed
+            ? `<button type="button" class="btn btn-danger-soft btn-sm" data-slvk-act="remove-builtin" data-id="${escHtml(m.id)}" data-name="${escHtml(m.name)}">제거</button>`
             : "";
 
           return `
@@ -426,6 +432,7 @@ export function setupSlvkOverhaul(ctx: SlvkOverhaulCtx) {
                 ${extraBtns}
                 ${onlineBtn}
                 ${repoBtn}
+                ${removeBtn}
               </div>
             </li>
           `;
@@ -460,8 +467,30 @@ export function setupSlvkOverhaul(ctx: SlvkOverhaulCtx) {
             } else if (act === "launch-lucia") {
               const msg = await invoke<string>("launch_lucia_installer", { vodkaDir: dir });
               ctx.toast(msg);
-            } else if (act === "remove-evail") {
-              const msg = await invoke<string>("remove_evail_speedometer", { vodkaDir: dir });
+            } else if (act === "toggle-evail") {
+              const enable = btn.dataset.enable === "1";
+              const msg = await invoke<string>("toggle_evail_speedometer", {
+                vodkaDir: dir,
+                enable,
+              });
+              ctx.toast(msg);
+            } else if (act === "toggle-vks") {
+              const enable = btn.dataset.enable === "1";
+              const msg = await invoke<string>("toggle_vice_kor_sub", {
+                vodkaDir: dir,
+                enable,
+              });
+              ctx.toast(msg);
+            } else if (act === "remove-builtin" && btn.dataset.id) {
+              const modName = btn.dataset.name || btn.dataset.id;
+              if (!window.confirm(`${modName}을(를) 제거할까요?`)) {
+                return;
+              }
+              const msg = await invoke<string>("remove_builtin_mod", {
+                vodkaDir: dir,
+                dataDir: ctx.getDataDir(),
+                id: btn.dataset.id,
+              });
               ctx.toast(msg);
             } else if (act === "toggle-kerosene") {
               const enable = btn.dataset.enable === "1";
@@ -1256,7 +1285,11 @@ export function setupSlvkOverhaul(ctx: SlvkOverhaulCtx) {
                     ${e.editable ? "" : "disabled"}
                     title="클릭 후 원하는 키를 누르면 즉시 저장됩니다 (Esc: 해제)"
                   />
-                  ${e.editable ? `<span class="hk-auto-tag">자동저장</span>` : `<span class="state-badge state-badge-muted">고정</span>`}
+                  ${
+                    e.editable
+                      ? `<button type="button" class="btn btn-ghost btn-xs" data-hk-clear="1" data-mod-id="${escHtml(e.mod_id)}" data-key-id="${escHtml(e.key_id)}" data-section="${escHtml(e.section)}" ${e.key_name === "없음" ? "disabled" : ""} title="키 지정 없애기">해제</button>`
+                      : `<span class="state-badge state-badge-muted">고정</span>`
+                  }
                 </div>
               </div>
             `;
@@ -1316,6 +1349,31 @@ export function setupSlvkOverhaul(ctx: SlvkOverhaulCtx) {
         });
         inp.addEventListener("change", () => {
           void saveRealtime(inp.value);
+        });
+      });
+
+      // One-click Clear ("해제") button to unbind unused hotkeys immediately
+      listEl.querySelectorAll<HTMLButtonElement>("button[data-hk-clear]").forEach((btn) => {
+        btn.addEventListener("click", async () => {
+          const modId = btn.dataset.modId;
+          const keyId = btn.dataset.keyId || null;
+          const section = btn.dataset.section || null;
+          if (!modId) return;
+          btn.disabled = true;
+          try {
+            const msg = await invoke<string>("save_mod_hotkey", {
+              vodkaDir: dir,
+              modId,
+              keyId,
+              section,
+              keyName: "없음",
+            });
+            ctx.toast(msg);
+            await refreshModHotkeys();
+          } catch (e) {
+            ctx.toast(`키 해제 실패: ${e}`, true);
+            btn.disabled = false;
+          }
         });
       });
     } catch (e) {

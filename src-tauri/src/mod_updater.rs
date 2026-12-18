@@ -1051,6 +1051,70 @@ pub fn toggle_kerosene(vodka_dir: &Path, enable: bool) -> Result<String> {
     }
 }
 
+/// Enable or disable Evail Speedometer (`evail.bin` <-> `evail.bin.disabled`).
+pub fn toggle_evail_speedometer(vodka_dir: &Path, enable: bool) -> Result<String> {
+    let on = vodka_dir.join("evail.bin");
+    let off = vodka_dir.join("evail.bin.disabled");
+    if enable {
+        if off.is_file() {
+            if on.is_file() {
+                let _ = fs::remove_file(&on);
+            }
+            fs::rename(&off, &on).context("Evail Speedometer 활성화 실패")?;
+        }
+        Ok("Evail Speedometer를 활성화했습니다.".into())
+    } else {
+        if on.is_file() {
+            if off.is_file() {
+                let _ = fs::remove_file(&off);
+            }
+            fs::rename(&on, &off).context("Evail Speedometer 비활성화 실패")?;
+        }
+        Ok("Evail Speedometer를 비활성화했습니다.".into())
+    }
+}
+
+/// Remove a built-in mod cleanly and update `.slvk_mod_registry.json`.
+pub fn remove_builtin_mod(vodka_dir: &Path, data_dir: Option<&Path>, id: &str) -> Result<String> {
+    let msg = match id {
+        "kerosene" => {
+            let mods_dir = vodka_dir.join("mods");
+            let _ = fs::remove_file(mods_dir.join("Kerosene.asi"));
+            let _ = fs::remove_file(mods_dir.join("Kerosene.asi.disabled"));
+            let kero_dir = mods_dir.join("Kerosene");
+            if kero_dir.is_dir() {
+                let _ = fs::remove_dir_all(&kero_dir);
+            }
+            "Kerosene을 제거했습니다. (공유 ViceHook.dll은 다른 모드를 위해 유지됨)".to_string()
+        }
+        "truekeys" => {
+            for f in ["truekeys.exe", "truekeys.dll", "truekeys.dll.disabled", "truekeys.ini"] {
+                let _ = fs::remove_file(vodka_dir.join(f));
+            }
+            let sync = sync_vodka_bindings_for_truekeys(vodka_dir, data_dir, false)
+                .unwrap_or_default();
+            format!("TrueKeys를 제거했습니다. {sync}")
+        }
+        "vice_kor_sub" => vice_kor_sub::restore_or_remove(vodka_dir)?,
+        "evail_speedometer" => {
+            let _ = fs::remove_file(vodka_dir.join("evail.bin.disabled"));
+            remove_evail_speedometer(vodka_dir)?
+        }
+        "lucia" => {
+            let lucia_dir = vodka_dir.join("tools").join("Lucia");
+            if lucia_dir.is_dir() {
+                fs::remove_dir_all(&lucia_dir).context("Lucia 폴더 제거 실패")?;
+            }
+            "Lucia 회춘모드 설치기 폴더(tools/Lucia)를 제거했습니다.".to_string()
+        }
+        other => bail!("지원하지 않는 제거 대상 모드입니다: {other}"),
+    };
+    let mut reg = load_registry(vodka_dir);
+    reg.mods.remove(id);
+    let _ = crate::mod_registry::save_registry(vodka_dir, &reg);
+    Ok(msg)
+}
+
 fn install_lucia_from_zip(
     vodka_dir: &Path,
     zip_path: &Path,

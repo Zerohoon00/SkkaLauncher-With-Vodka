@@ -391,8 +391,10 @@ pub fn list_builtin_mods_status(vodka_dir: &Path) -> Vec<BuiltinModStatus> {
 
     // 7. Evail Speedometer
     let evail_bin = vodka_dir.join("evail.bin");
+    let evail_dis = vodka_dir.join("evail.bin.disabled");
     let vodka_orig = vodka_dir.join("vodka.exe.original");
-    let evail_installed = evail_bin.is_file() && vodka_orig.is_file();
+    let evail_installed = (evail_bin.is_file() || evail_dis.is_file()) && vodka_orig.is_file();
+    let evail_enabled = evail_bin.is_file() && vodka_orig.is_file();
     let vodka_ver = detect_vodka_version(vodka_dir);
     let evail_ver = reg.mods.get("evail_speedometer").map(|r| r.version.clone());
     let evail_warn = match (&vodka_ver, &evail_ver) {
@@ -406,7 +408,7 @@ pub fn list_builtin_mods_status(vodka_dir: &Path) -> Vec<BuiltinModStatus> {
         name: "Evail Speedometer (차량 속도계)".into(),
         category: "HUD".into(),
         installed: evail_installed,
-        enabled: evail_installed,
+        enabled: evail_enabled,
         version: evail_ver,
         repo: Some("evaildev/vodka-evail".into()),
         detail: "evail.bin + 패치 vodka.exe (F4 메뉴 / LARP_EVAIL=0 임시 해제)".into(),
