@@ -20,3 +20,8 @@
 - **Context**: Tauri v2 `custom-protocol` default feature makes `generate_context!()` require `../dist`.
 - **Decision**: Run `npm run build` (`tsc --noEmit && vite build`) before `cargo check` in `check.yml`.
 - **Impact**: Prevents false CI failures in `check.yml` while still skipping heavy Rust release bundling.
+
+## ADR-005: Mirror Kerosene Korean Locale to `zh-CN.ini`
+- **Context**: `Kerosene.asi` hardcodes its supported locale table without `ko-KR`, ignoring standalone `ko-KR.ini`.
+- **Decision**: Embed `assets/kerosene_ko.ini` and mirror Korean updates to both `locales/ko-KR.ini` and `locales/zh-CN.ini` (backing up `.orig`) with `language=zh-CN`.
+- **Impact**: Kerosene renders full Korean immediately in-game and remains forward-compatible if upstream adds `ko-KR`.

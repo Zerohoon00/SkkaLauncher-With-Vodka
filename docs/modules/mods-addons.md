@@ -1,24 +1,21 @@
 # Module: Mods, Addons & MFG (`mods-addons`)
 
-Scope: Menyoo DX12 (KR preservation), OptiScaler, MFG Unlocker install/toggle/update, GitHub custom mods, `vodka-0.7.0` native mods (`mods\` + ViceHook).
+Scope: Unified `편하게 모드 설치` hub (8 built-in mods), GitHub/ZIP/7z auto-updater, conflict guard, Korean pack preservation, Vice-Kor-Sub 3.3.0 (+VISE), TrueKeys visual editor, per-mod realtime hotkeys, custom GitHub mods, MFG runtime.
 
 ## Files
-- `src-tauri/src/addon_installer.rs` (734L): core addon install/update, `ko-KR.json` & `language = ko-KR` protection, KR-only update
-- `src-tauri/src/mod_registry.rs`: 8 built-in mods registry (`.slvk_mod_registry.json`), conflict guard (duplicate ViceHook/Kerosene, TrueKeys↔KBM, Evail version, VISE)
-- `src-tauri/src/mod_updater.rs`: GitHub Releases auto-updater + local ZIP auto-detection & official-spec installers (Menyoo, OptiScaler, MFG, Kerosene, TrueKeys, Vice-Kor-Sub, Evail, Lucia)
-- `src-tauri/src/vice_kor_sub.rs`: Vice-Kor-Sub 3.3.0 native installer, VISE 0.7.1+ auto-installer, `settings.ini` editor, `lyrics.tsv` import
-- `src-tauri/src/mod_keybinds.rs`: TrueKeys (`truekeys.ini` + `assets/truekeys_gall.ini`), unified per-mod hotkey editor & duplicate detector
-- `src/slvk_overhaul.ts`: frontend controller for ZIP updater, 8 built-in mods, Vice-Kor-Sub 3.3.0 tab, TrueKeys & mod hotkeys
-- `src-tauri/src/mods.rs` (801L): GitHub URL mod install/update/remove, memos, existing & native mod scan/toggle
-- `src-tauri/src/mfg_config.rs` (321L): MFG runtime config R/W, standalone XeMFG prep
-- `src/types.ts` (130L): `MenyooStatus`, `OptiScalerStatus`, `MfgStatus`, `ManagedMod`, `DetectedMod`
+- `src-tauri/src/addon_installer.rs`: core addon online install/update (`.zip`/`.7z`), `pub(crate) extract_7z_to_dir`, Menyoo `languages/ko-KR.json` preservation, OptiScaler `d3d12.dll`, MFG `.dll`->`.asi`
+- `src-tauri/src/mod_registry.rs`: 8 built-in mods scanner (`.slvk_mod_registry.json`), conflict guard & auto-fix (duplicate ViceHook/Kerosene, TrueKeys↔KBM, Evail version, VISE)
+- `src-tauri/src/mod_updater.rs`: GitHub Releases updater + local ZIP/7z inspector/installer, toggle/remove for all 8 built-in mods, embedded `assets/kerosene_ko.ini` + `install_mod_korean_pack` (Menyoo JSON & Kerosene JSON/INI -> `ko-KR.ini` + `zh-CN.ini`)
+- `src-tauri/src/vice_kor_sub.rs`: Vice-Kor-Sub 3.3.0 installer, VISE 0.7.1+ auto-installer (copies `profiles/`, disables `vise-menu.asi`/`vise-mnk.asi`), `settings.ini` editor, `lyrics.tsv` import
+- `src-tauri/src/mod_keybinds.rs`: TrueKeys (`assets/truekeys_default.ini` + `assets/truekeys_gall.ini`, visual option/line rebind APIs, `bindings.ini` sync) & full per-mod hotkey scanner/saver (Menyoo, Kerosene, OptiScaler, ReShade, Evail; ignores `auto`/unset in conflict detection)
+- `src/slvk_overhaul.ts`: frontend controller for unified green/red mods hub, ZIP/7z uploader, Korean JSON buttons, Vice-Kor-Sub tab, TrueKeys visual editor, collapsible realtime hotkey accordions
+- `src-tauri/src/mods.rs` / `mfg_config.rs` / `src/types.ts`: custom GitHub mods, MFG runtime config, shared TS types
 
-## Tauri Commands (`main.rs`)
-- Addons: `install_all`, `install_component`, `toggle_component`, `remove_component`, `check_updates`, `update_component`, `check_core_mod_updates`
-- Menyoo/OptiScaler: `set_optiscaler_option`, `set_menyoo_language`, `get_ko_source_url`, `update_menyoo_korean_only`, `open_config_file`
-- Mods: `list_mods`, `add_and_install_mod`, `update_mod_description`, `check_mod_updates`, `update_mod`, `remove_mod`, `scan_existing_mods`, `toggle_detected_mod`, `scan_native_mods`
-- MFG: `get_mfg_runtime_config`, `save_mfg_runtime_config`, `prepare_xemfg_standalone`
+## Key Tauri Commands (`main.rs`)
+- Built-ins: `list_builtin_mods`, `check_mod_conflicts`, `auto_fix_mod_conflicts`, `check_all_builtin_updates`, `install_builtin_mod_online`, `inspect_mod_zip`, `install_mod_from_zip`, `toggle_kerosene`, `toggle_evail_speedometer`, `remove_builtin_mod`, `install_mod_korean_pack`, `launch_lucia_installer`
+- Subtitles: `get_vice_kor_sub_status`, `ensure_vise_online`, `install_vice_kor_sub_zip`, `toggle_vice_kor_sub`, `restore_vice_kor_sub`, `import_vice_kor_sub_lyrics`, `get/save_vice_kor_sub_settings`
+- Keybinds: `get_truekeys_config`, `apply_truekeys_default_preset`, `apply_truekeys_gall_preset`, `update_truekeys_option`, `rebind_truekeys_line`, `import_truekeys_ini`, `save_truekeys_raw`, `toggle_truekeys`, `get_all_mod_hotkeys`, `save_mod_hotkey`
 
 ## Notes
-- Never break `ko-KR.json` / `language = ko-KR` protection on Menyoo updates.
-- Preserve runtime `packages/` (`menyoo/`, `optiscaler_mfg/`, `manifest.json`) layout next to exe.
+- Always preserve `menyooStuff/languages/ko-KR.json` + `menyooConfig.ini` and `mods/Kerosene/locales/ko-KR.ini` + `zh-CN.ini` + `settings.ini` across updates.
+- Never overwrite `dxgi.dll` (Menyoo) when installing OptiScaler (`d3d12.dll`).
