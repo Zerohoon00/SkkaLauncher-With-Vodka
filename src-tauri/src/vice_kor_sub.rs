@@ -227,7 +227,15 @@ pub fn install_vise_from_zip(
                 .or_else(|| raw_name.split_once("Plugins/"))
                 .map(|(_, r)| r)
                 .unwrap_or(fname);
-            vodka_dir.join("plugins").join(orig_rel)
+            // Place vise-menu.asi & vise-mnk.asi into plugins/.disabled/ by default
+            // to prevent F4 conflict with Evail Speedometer and KBM conflict with TrueKeys.
+            if fname.eq_ignore_ascii_case("vise-menu.asi")
+                || fname.eq_ignore_ascii_case("vise-mnk.asi")
+            {
+                vodka_dir.join("plugins").join(".disabled").join(fname)
+            } else {
+                vodka_dir.join("plugins").join(orig_rel)
+            }
         } else if lower.contains("/profiles/") || lower.starts_with("profiles/") {
             let orig_rel = raw_name
                 .split_once("profiles/")
