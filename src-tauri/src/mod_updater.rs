@@ -71,6 +71,9 @@ fn repo_for_mod(id: &str) -> Option<(&'static str, &'static str)> {
 
 fn match_asset_for_mod(id: &str, name: &str, vodka_ver: Option<&str>) -> bool {
     let l = name.to_ascii_lowercase();
+    if id == "optiscaler" {
+        return l.ends_with(".zip") || l.ends_with(".7z");
+    }
     if !l.ends_with(".zip") {
         return false;
     }
@@ -86,7 +89,7 @@ fn match_asset_for_mod(id: &str, name: &str, vodka_ver: Option<&str>) -> bool {
         }
         "vise" => l.contains("runner-bundle") && l.contains("windows"),
         "mfg" => l.contains("mfg"),
-        "menyoo" | "optiscaler" => true,
+        "menyoo" => true,
         _ => true,
     }
 }
@@ -205,8 +208,40 @@ pub fn check_all_builtin_updates(vodka_dir: &Path) -> Vec<BuiltinUpdateInfo> {
     results
 }
 
-/// Inspect a local ZIP file and identify which built-in mod it belongs to.
+/// Inspect a local ZIP or 7z file and identify which built-in mod it belongs to.
 pub fn inspect_mod_zip(vodka_dir: &Path, zip_path: &Path) -> Result<ZipInspectResult> {
+    let zip_fname = zip_path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("")
+        .to_string();
+    let zip_fname_l = zip_fname.to_ascii_lowercase();
+    let version_hint = extract_version_from_filename(&zip_fname);
+
+    // Support .7z archives directly for OptiScaler (official GitHub nightly releases are .7z)
+    if zip_fname_l.ends_with(".7z") {
+        if zip_fname_l.contains("optiscaler") {
+            return Ok(ZipInspectResult {
+                detected_id: "optiscaler".into(),
+                detected_name: "OptiScaler (.7z)".into(),
+                version_hint,
+                entry_count: 1,
+                summary: "OptiScaler 공식 아카이브 설치/업데이트 (OptiScaler.dll → d3d12.dll, 기존 OptiScaler.ini 보존)".into(),
+                warning: None,
+                can_install: true,
+            });
+        }
+        return Ok(ZipInspectResult {
+            detected_id: "unknown".into(),
+            detected_name: zip_fname,
+            version_hint,
+            entry_count: 0,
+            summary: ".7z 아카이브는 현재 OptiScaler만 직접 설치를 지원합니다.".into(),
+            warning: Some("OptiScaler가 아닌 모드는 .zip 파일로 선택해 주세요.".into()),
+            can_install: false,
+        });
+    }
+
     let file = fs::File::open(zip_path)
         .with_context(|| format!("ZIP 파일 열기 실패: {}", zip_path.display()))?;
     let mut archive = ZipArchive::new(file).context("유효한 ZIP 파일이 아닙니다.")?;
@@ -218,14 +253,6 @@ pub fn inspect_mod_zip(vodka_dir: &Path, zip_path: &Path) -> Result<ZipInspectRe
         }
     }
     let lower_names: Vec<String> = names.iter().map(|n| n.to_ascii_lowercase()).collect();
-    let zip_fname = zip_path
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or("")
-        .to_string();
-    let zip_fname_l = zip_fname.to_ascii_lowercase();
-
-    let version_hint = extract_version_from_filename(&zip_fname);
 
     if vice_kor_sub::zip_contains_vice_kor_sub(&names) {
         return Ok(ZipInspectResult {
@@ -320,26 +347,29 @@ pub fn inspect_mod_zip(vodka_dir: &Path, zip_path: &Path) -> Result<ZipInspectRe
 
     if lower_names
         .iter()
-        .any(|n| n.ends_with("optiscaler.dll") || n.ends_with("optiscaler.ini"))
+        .any(|n| n.ends_with("optiscaler.dll") || n.ends_with("opti.dll") || n.ends_with("optiscaler.ini"))
     {
         return Ok(ZipInspectResult {
             detected_id: "optiscaler".into(),
             detected_name: "OptiScaler".into(),
             version_hint,
             entry_count: names.len(),
-            summary: "OptiScaler 설치/업데이트 (기존 OptiScaler.ini 보존)".into(),
+            summary: "OptiScaler 설치/업데이트 (OptiScaler.dll → d3d12.dll, 기존 OptiScaler.ini 보존)".into(),
             warning: None,
             can_install: true,
         });
     }
 
-    if lower_names.iter().any(|n| n.ends_with("mfgunlocker.asi")) {
+    if lower_names
+        .iter()
+        .any(|n| n.ends_with("mfgunlocker.asi") || n.ends_with("mfgunlocker.dll"))
+    {
         return Ok(ZipInspectResult {
             detected_id: "mfg".into(),
             detected_name: "MFG Unlocker".into(),
             version_hint,
             entry_count: names.len(),
-            summary: "OptiScaler/plugins/MFGUnlocker.asi 설치/업데이트".into(),
+            summary: "OptiScaler/plugins/MFGUnlocker.asi 및 mfg/MFGUnlocker.dll 설치/업데이트".into(),
             warning: None,
             can_install: true,
         });
@@ -384,7 +414,10 @@ pub fn inspect_mod_zip(vodka_dir: &Path, zip_path: &Path) -> Result<ZipInspectRe
 }
 
 fn extract_version_from_filename(fname: &str) -> Option<String> {
-    let stem = fname.strip_suffix(".zip").unwrap_or(fname);
+    let stem = fname
+        .strip_suffix(".zip")
+        .or_else(|| fname.strip_suffix(".7z"))
+        .unwrap_or(fname);
     for token in stem.split(['-', '_']) {
         let clean = token.trim_start_matches(['v', 'V', 'r', 'R']);
         if clean.contains('.') && clean.chars().next().is_some_and(|c| c.is_ascii_digit()) {
@@ -394,7 +427,7 @@ fn extract_version_from_filename(fname: &str) -> Option<String> {
     None
 }
 
-/// Download latest release from GitHub and install/update via unified ZIP pipeline.
+/// Download latest release from GitHub and install/update via unified pipeline.
 pub fn install_builtin_mod_online(
     vodka_dir: &Path,
     game_dir: Option<&Path>,
@@ -404,12 +437,44 @@ pub fn install_builtin_mod_online(
     if id == "vise" || id == "vice_kor_sub" {
         return vice_kor_sub::ensure_vise_online(vodka_dir, true);
     }
+    if matches!(id, "menyoo" | "optiscaler" | "mfg") {
+        let outcome = crate::addon_installer::install_addon_online(vodka_dir, id)?;
+        let latest_ver = check_builtin_mod_update(vodka_dir, id)
+            .ok()
+            .and_then(|u| u.latest_version)
+            .unwrap_or_else(|| outcome.source.clone());
+        let (name, repo, owned) = match id {
+            "menyoo" => (
+                "Menyoo DX12",
+                "joeplenty/menyoo-dx12",
+                vec!["dxgi.dll".to_string()],
+            ),
+            "optiscaler" => (
+                "OptiScaler",
+                "optiscaler/OptiScaler-nightly",
+                vec!["d3d12.dll".to_string()],
+            ),
+            _ => (
+                "MFG Unlocker",
+                "dashdogy/MFG-Unlocker",
+                vec![
+                    "OptiScaler/plugins/MFGUnlocker.asi".to_string(),
+                    "mfg/MFGUnlocker.dll".to_string(),
+                ],
+            ),
+        };
+        let _ = record_mod_install(vodka_dir, id, name, &latest_ver, "github", Some(repo), owned);
+        return Ok(format!(
+            "{name}({latest_ver}) 원격 설치/업데이트 완료 ({}개 파일)",
+            outcome.copied_files
+        ));
+    }
     let info = check_builtin_mod_update(vodka_dir, id)?;
     if let Some(warn) = info.warning {
         bail!("{warn}");
     }
     let Some(asset_url) = info.asset_url else {
-        bail!("{}의 최신 릴리스에서 다운로드 가능한 ZIP 에셋을 찾지 못했습니다.", info.name);
+        bail!("{}의 최신 릴리스에서 다운로드 가능한 에셋을 찾지 못했습니다.", info.name);
     };
     let client = http_client()?;
     let bytes = client
@@ -784,41 +849,102 @@ fn install_menyoo_from_zip(
     ))
 }
 
+fn copy_dir_preserving_opti_ini(src_root: &Path, dst_root: &Path) -> Result<usize> {
+    let mut copied = 0usize;
+    let mut stack = vec![src_root.to_path_buf()];
+    while let Some(cur) = stack.pop() {
+        for entry in fs::read_dir(&cur)? {
+            let entry = entry?;
+            let path = entry.path();
+            let rel = path.strip_prefix(src_root)?;
+            if entry.file_type()?.is_dir() {
+                fs::create_dir_all(dst_root.join(rel))?;
+                stack.push(path);
+            } else if entry.file_type()?.is_file() {
+                let dst = dst_root.join(rel);
+                if rel
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|n| n.eq_ignore_ascii_case("OptiScaler.ini"))
+                    && dst.exists()
+                {
+                    continue;
+                }
+                if let Some(p) = dst.parent() {
+                    fs::create_dir_all(p)?;
+                }
+                fs::copy(&path, &dst)?;
+                copied += 1;
+            }
+        }
+    }
+    Ok(copied)
+}
+
 fn install_optiscaler_from_zip(
     vodka_dir: &Path,
     zip_path: &Path,
     version_hint: Option<&str>,
 ) -> Result<String> {
-    let ini_path = vodka_dir.join("OptiScaler.ini");
-    let saved_ini = fs::read(&ini_path).ok();
+    let stage = tempfile::tempdir()?;
+    let lower_path = zip_path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
 
-    let file = fs::File::open(zip_path)?;
-    let mut archive = ZipArchive::new(file)?;
-    let mut count = 0usize;
-
-    for i in 0..archive.len() {
-        let mut entry = archive.by_index(i)?;
-        if entry.is_dir() {
-            continue;
-        }
-        let norm = entry.name().replace('\\', "/");
-        let fname = Path::new(&norm)
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or("");
-        if fname.eq_ignore_ascii_case("OptiScaler.dll") {
-            let mut out = fs::File::create(vodka_dir.join("dxgi.dll"))?;
-            io::copy(&mut entry, &mut out)?;
-            count += 1;
-        } else if fname.eq_ignore_ascii_case("OptiScaler.ini") && saved_ini.is_none() {
-            let mut out = fs::File::create(&ini_path)?;
-            io::copy(&mut entry, &mut out)?;
-            count += 1;
+    if lower_path.ends_with(".7z") {
+        crate::addon_installer::extract_7z_to_dir(zip_path, stage.path())?;
+    } else {
+        let file = fs::File::open(zip_path)?;
+        let mut archive = ZipArchive::new(file)?;
+        for i in 0..archive.len() {
+            let mut entry = archive.by_index(i)?;
+            let Some(rel) = entry.enclosed_name().map(|p| p.to_path_buf()) else {
+                continue;
+            };
+            let out_path = stage.path().join(rel);
+            if entry.is_dir() {
+                fs::create_dir_all(&out_path)?;
+            } else {
+                if let Some(p) = out_path.parent() {
+                    fs::create_dir_all(p)?;
+                }
+                let mut out = fs::File::create(&out_path)?;
+                io::copy(&mut entry, &mut out)?;
+            }
         }
     }
-    if let Some(bytes) = saved_ini {
-        let _ = fs::write(&ini_path, bytes);
+
+    // Unwrap single top-level directory if present
+    let mut top_entries: Vec<PathBuf> = fs::read_dir(stage.path())?
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| {
+            let n = p.file_name().and_then(|x| x.to_str()).unwrap_or("");
+            n != "__MACOSX" && n != ".DS_Store"
+        })
+        .collect();
+    let content_root = if top_entries.len() == 1 && top_entries[0].is_dir() {
+        top_entries.remove(0)
+    } else {
+        stage.path().to_path_buf()
+    };
+
+    let count = copy_dir_preserving_opti_ini(&content_root, vodka_dir)?;
+
+    // Rename OptiScaler.dll / Opti.dll -> d3d12.dll (never touch Menyoo's dxgi.dll)
+    let d3d12_path = vodka_dir.join("d3d12.dll");
+    for cand in ["OptiScaler.dll", "Opti.dll"] {
+        let p = vodka_dir.join(cand);
+        if p.is_file() {
+            fs::copy(&p, &d3d12_path).context("OptiScaler.dll -> d3d12.dll 복사 실패")?;
+            let _ = fs::remove_file(&p);
+            break;
+        }
     }
+    let _ = fs::remove_file(vodka_dir.join("d3d12.dll.disabled"));
+    fs::create_dir_all(vodka_dir.join("OptiScaler").join("plugins"))?;
 
     let ver = version_hint.unwrap_or("latest");
     let _ = record_mod_install(
@@ -828,10 +954,10 @@ fn install_optiscaler_from_zip(
         ver,
         "zip",
         Some("optiscaler/OptiScaler-nightly"),
-        vec!["dxgi.dll".into()],
+        vec!["d3d12.dll".into()],
     );
     Ok(format!(
-        "OptiScaler({ver}) 설치/업데이트 완료 ({count}개 파일, 기존 OptiScaler.ini 보존)"
+        "OptiScaler({ver}) 설치/업데이트 완료 ({count}개 파일, d3d12.dll 적용 · OptiScaler.ini 보존)"
     ))
 }
 
@@ -840,11 +966,15 @@ fn install_mfg_from_zip(
     zip_path: &Path,
     version_hint: Option<&str>,
 ) -> Result<String> {
+    let mfg_dir = vodka_dir.join("mfg");
     let plugins_dir = vodka_dir.join("OptiScaler").join("plugins");
+    fs::create_dir_all(&mfg_dir)?;
     fs::create_dir_all(&plugins_dir)?;
+
     let file = fs::File::open(zip_path)?;
     let mut archive = ZipArchive::new(file)?;
     let mut count = 0usize;
+    let mut has_asi = false;
 
     for i in 0..archive.len() {
         let mut entry = archive.by_index(i)?;
@@ -860,11 +990,27 @@ fn install_mfg_from_zip(
             let mut out = fs::File::create(plugins_dir.join("MFGUnlocker.asi"))?;
             io::copy(&mut entry, &mut out)?;
             count += 1;
+            has_asi = true;
+        } else if fname.eq_ignore_ascii_case("MFGUnlocker.dll") {
+            let dst_dll = mfg_dir.join("MFGUnlocker.dll");
+            let mut out = fs::File::create(&dst_dll)?;
+            io::copy(&mut entry, &mut out)?;
+            count += 1;
         }
     }
-    if count == 0 {
-        bail!("ZIP 내부에서 MFGUnlocker.asi를 찾지 못했습니다.");
+
+    let mfg_dll = mfg_dir.join("MFGUnlocker.dll");
+    let mfg_asi = plugins_dir.join("MFGUnlocker.asi");
+    if !has_asi && mfg_dll.is_file() {
+        fs::copy(&mfg_dll, &mfg_asi).context("MFGUnlocker.dll -> MFGUnlocker.asi 복사 실패")?;
+        count += 1;
     }
+
+    if count == 0 {
+        bail!("ZIP 내부에서 MFGUnlocker.dll 또는 MFGUnlocker.asi를 찾지 못했습니다.");
+    }
+    let _ = fs::remove_file(plugins_dir.join("MFGUnlocker.asi.disabled"));
+
     let ver = version_hint.unwrap_or("latest");
     let _ = record_mod_install(
         vodka_dir,
@@ -873,9 +1019,36 @@ fn install_mfg_from_zip(
         ver,
         "zip",
         Some("dashdogy/MFG-Unlocker"),
-        vec!["OptiScaler/plugins/MFGUnlocker.asi".into()],
+        vec![
+            "OptiScaler/plugins/MFGUnlocker.asi".into(),
+            "mfg/MFGUnlocker.dll".into(),
+        ],
     );
     Ok(format!("MFG Unlocker({ver}) 설치/업데이트 완료"))
+}
+
+/// Enable or disable Kerosene (`mods/Kerosene.asi` <-> `mods/Kerosene.asi.disabled`).
+pub fn toggle_kerosene(vodka_dir: &Path, enable: bool) -> Result<String> {
+    let mods_dir = vodka_dir.join("mods");
+    let on = mods_dir.join("Kerosene.asi");
+    let off = mods_dir.join("Kerosene.asi.disabled");
+    if enable {
+        if off.is_file() {
+            if on.is_file() {
+                let _ = fs::remove_file(&on);
+            }
+            fs::rename(&off, &on).context("Kerosene 활성화 실패")?;
+        }
+        Ok("Kerosene을 활성화했습니다.".into())
+    } else {
+        if on.is_file() {
+            if off.is_file() {
+                let _ = fs::remove_file(&off);
+            }
+            fs::rename(&on, &off).context("Kerosene 비활성화 실패")?;
+        }
+        Ok("Kerosene을 비활성화했습니다.".into())
+    }
 }
 
 fn install_lucia_from_zip(

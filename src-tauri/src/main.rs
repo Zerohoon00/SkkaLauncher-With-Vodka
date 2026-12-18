@@ -2773,6 +2773,11 @@ fn remove_evail_speedometer(vodka_dir: String) -> Result<String, String> {
 }
 
 #[tauri::command]
+fn toggle_kerosene(vodka_dir: String, enable: bool) -> Result<String, String> {
+    mod_updater::toggle_kerosene(Path::new(vodka_dir.trim()), enable).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 fn launch_lucia_installer(vodka_dir: String) -> Result<String, String> {
     mod_updater::launch_lucia_installer(Path::new(vodka_dir.trim())).map_err(|e| e.to_string())
 }
@@ -3069,6 +3074,7 @@ fn main() {
             inspect_mod_zip,
             install_mod_from_zip,
             remove_evail_speedometer,
+            toggle_kerosene,
             launch_lucia_installer,
             get_vice_kor_sub_status,
             ensure_vise_online,

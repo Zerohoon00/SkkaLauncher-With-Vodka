@@ -655,48 +655,8 @@
               <button type="button" class="subtab-btn" data-subtab="runtimes" role="tab" aria-selected="false">런타임 DLL</button>
             </div>
 
-            <!-- 서브패널 1: 필수 코어 (원클릭 설치 + 구성요소 제어 + 버전 확인 SSOT) -->
+            <!-- 서브패널 1: 필수 코어 · 기본 지원 모드 통합 관리 -->
             <div class="subpanel active" data-subtab-group="mods" data-subtab="core">
-              <!-- ZIP 드롭/업로드 자동 식별 설치 & 충돌 방지 카드 -->
-              <article class="card" id="slvk-zip-updater-card">
-                <div class="section-header">
-                  <div>
-                    <h3 class="section-title" style="margin: 0">모드 ZIP 자동 설치 · 업데이트 (공식 규격 · 충돌 방지)</h3>
-                    <p class="subtext">Vice-Kor-Sub, Kerosene, TrueKeys, Evail, VISE, Menyoo, OptiScaler, MFG, Lucia 또는 일반 .asi ZIP을 올리면 자동 식별해 공식 방식으로 설치해요.</p>
-                  </div>
-                  <div class="inline-actions">
-                    <button type="button" id="btn-slvk-pick-zip" class="btn btn-primary btn-sm">ZIP 파일 선택</button>
-                    <button type="button" id="btn-slvk-check-conflicts" class="btn btn-soft btn-sm">충돌 점검</button>
-                  </div>
-                </div>
-                <div id="slvk-zip-preview" class="subtext" style="margin-top: 8px; padding: 10px 12px; border-radius: 10px; background: var(--surface-2, rgba(255,255,255,0.04)); display: none;">
-                  <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
-                    <div>
-                      <strong id="slvk-zip-name">-</strong>
-                      <div id="slvk-zip-summary" class="subtext" style="margin-top:2px;">-</div>
-                      <div id="slvk-zip-warn" style="margin-top:4px; color: var(--danger, #f87171); font-size:12px;"></div>
-                    </div>
-                    <button type="button" id="btn-slvk-install-zip" class="btn btn-primary btn-sm">이 ZIP 설치 / 업데이트</button>
-                  </div>
-                </div>
-                <div id="slvk-conflict-box" style="margin-top: 10px; display: none;"></div>
-              </article>
-
-              <!-- 8종 기본 지원 모드 통합 관리 + GitHub 원격 자동 업데이트 -->
-              <article class="card" id="slvk-builtin-mods-card">
-                <div class="section-header">
-                  <div>
-                    <h3 class="section-title" style="margin: 0">기본 지원 모드 (8종) · 원격 자동 업데이트</h3>
-                    <p class="subtext">저장소가 있는 모드는 GitHub 최신 릴리스를 자동 확인·업데이트하며, 중복 로더와 설정 충돌을 자동으로 방지해요.</p>
-                  </div>
-                  <div class="inline-actions">
-                    <button type="button" id="btn-slvk-check-all-updates" class="btn btn-soft btn-sm">원격 업데이트 확인</button>
-                    <button type="button" id="btn-slvk-refresh-builtins" class="btn btn-ghost btn-sm">새로고침</button>
-                  </div>
-                </div>
-                <div id="slvk-builtin-mods-list" class="mod-list" style="margin-top: 10px;"></div>
-              </article>
-
               <article class="card cta-card">
                 <div class="cta-header">
                   <h2 id="install-headline" class="headline">필수 구성요소를 한 번에 설치할 수 있어요</h2>
@@ -719,7 +679,7 @@
                       <span class="status-pill">확인 중</span>
                     </div>
                     <span id="ver-opti" class="chip-ver num">-</span>
-                    <button type="button" id="btn-inst-opti" class="btn btn-soft btn-xs chip-action">개별 설치</button>
+                    <button type="button" id="btn-inst-opti" class="btn btn-soft btn-xs chip-action">ZIP·7z 설치</button>
                   </div>
 
                   <div id="chip-mfg" class="status-chip">
@@ -737,27 +697,73 @@
                 </button>
               </article>
 
-              <article class="card detail-card">
-                <h3 class="section-title">설치된 구성요소 제어</h3>
-                <ul class="component-list">
+              <!-- ZIP / 7z 드롭/업로드 자동 식별 설치 & 충돌 방지 카드 -->
+              <article class="card" id="slvk-zip-updater-card">
+                <div class="section-header">
+                  <div>
+                    <h3 class="section-title" style="margin: 0">모드 ZIP · 7z 자동 설치 · 업데이트 (공식 규격 · 충돌 방지)</h3>
+                    <p class="subtext">Vice-Kor-Sub, Kerosene, TrueKeys, Evail, VISE, Menyoo, OptiScaler(.zip/.7z), MFG, Lucia 또는 일반 .asi ZIP을 올리면 자동 식별해 공식 방식으로 설치해요.</p>
+                  </div>
+                  <div class="inline-actions">
+                    <button type="button" id="btn-slvk-pick-zip" class="btn btn-primary btn-sm">ZIP·7z 파일 선택</button>
+                    <button type="button" id="btn-slvk-check-conflicts" class="btn btn-soft btn-sm">충돌 점검</button>
+                  </div>
+                </div>
+                <div id="slvk-zip-preview" class="subtext" style="margin-top: 8px; padding: 10px 12px; border-radius: 10px; background: var(--surface-2, rgba(255,255,255,0.04)); display: none;">
+                  <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
+                    <div>
+                      <strong id="slvk-zip-name">-</strong>
+                      <div id="slvk-zip-summary" class="subtext" style="margin-top:2px;">-</div>
+                      <div id="slvk-zip-warn" style="margin-top:4px; color: var(--danger, #f87171); font-size:12px;"></div>
+                    </div>
+                    <button type="button" id="btn-slvk-install-zip" class="btn btn-primary btn-sm">이 파일 설치 / 업데이트</button>
+                  </div>
+                </div>
+                <div id="slvk-conflict-box" style="margin-top: 10px; display: none;"></div>
+              </article>
+
+              <!-- 필수 코어 + 기본 지원 모드 8종 통합 관리 카드 -->
+              <article class="card detail-card" id="slvk-unified-mods-card">
+                <div class="section-header">
+                  <div>
+                    <h3 class="section-title" style="margin: 0">필수 코어 · 기본 지원 모드 통합 관리</h3>
+                    <p class="subtext">Menyoo DX12, OptiScaler, MFG Unlocker와 기본 지원 모드(Kerosene, TrueKeys, Vice-Kor-Sub, Evail, Lucia)를 한 곳에서 설치·제어·업데이트해요.</p>
+                  </div>
+                  <div class="inline-actions">
+                    <button type="button" id="btn-slvk-check-all-updates" class="btn btn-soft btn-sm">원격 업데이트 확인</button>
+                    <button type="button" id="btn-slvk-refresh-builtins" class="btn btn-ghost btn-sm">새로고침</button>
+                  </div>
+                </div>
+
+                <ul class="component-list" style="margin-top: 10px;">
                   <li class="component-row ctrl-row">
                     <div>
-                      <div class="component-name">Menyoo DX12</div>
+                      <div class="component-name" style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+                        <span>Menyoo DX12</span>
+                        <span id="upd-badge-menyoo" class="status-pill" data-state="warn" style="display:none;"></span>
+                      </div>
                       <div id="ctrl-menyoo-sub" class="component-sub">인게임 트레이너 활성 · 언어 설정</div>
                     </div>
                     <div class="inline-actions wrap">
+                      <button type="button" id="btn-upd-menyoo" class="btn btn-soft btn-sm" data-slvk-core-upd="menyoo">원격 업데이트</button>
                       <button type="button" id="btn-toggle-menyoo" class="btn btn-soft btn-sm">끄기</button>
                       <button type="button" id="btn-lang-menyoo" class="btn btn-soft btn-sm">한국어</button>
+                      <button type="button" id="btn-ko-menyoo" class="btn btn-soft btn-sm">한글 업데이트</button>
                       <button type="button" id="btn-cfg-menyoo" class="btn btn-ghost btn-sm">설정</button>
                       <button type="button" id="btn-rm-menyoo" class="btn btn-danger-soft btn-sm">제거</button>
                     </div>
                   </li>
                   <li class="component-row ctrl-row">
                     <div>
-                      <div class="component-name">OptiScaler</div>
-                      <div id="ctrl-opti-sub" class="component-sub">오버레이 메뉴 · ASI 플러그인 로드</div>
+                      <div class="component-name" style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+                        <span>OptiScaler</span>
+                        <span id="upd-badge-opti" class="status-pill" data-state="warn" style="display:none;"></span>
+                      </div>
+                      <div id="ctrl-opti-sub" class="component-sub">오버레이 메뉴 · ASI 플러그인 로드 · 저장소에서 ZIP/7z 받아 직접 설치</div>
                     </div>
                     <div class="inline-actions wrap">
+                      <button type="button" id="btn-opti-repo" class="btn btn-ghost btn-sm">저장소 열기</button>
+                      <button type="button" id="btn-opti-install-zip" class="btn btn-primary btn-sm">ZIP·7z 직접 설치</button>
                       <button type="button" id="btn-toggle-opti" class="btn btn-soft btn-sm">끄기</button>
                       <button type="button" id="btn-opti-overlay" class="btn btn-soft btn-sm">오버레이</button>
                       <button type="button" id="btn-opti-asi" class="btn btn-soft btn-sm">ASI 로드</button>
@@ -767,26 +773,22 @@
                   </li>
                   <li class="component-row ctrl-row">
                     <div>
-                      <div class="component-name">MFG Unlocker</div>
+                      <div class="component-name" style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+                        <span>MFG Unlocker</span>
+                        <span id="upd-badge-mfg" class="status-pill" data-state="warn" style="display:none;"></span>
+                      </div>
                       <div id="ctrl-mfg-sub" class="component-sub">멀티 프레임 생성 플러그인</div>
                     </div>
                     <div class="inline-actions wrap">
+                      <button type="button" id="btn-upd-mfg" class="btn btn-soft btn-sm" data-slvk-core-upd="mfg">원격 업데이트</button>
                       <button type="button" id="btn-toggle-mfg" class="btn btn-soft btn-sm">끄기</button>
                       <button type="button" id="btn-open-plugins" class="btn btn-ghost btn-sm">폴더</button>
                       <button type="button" id="btn-rm-mfg" class="btn btn-danger-soft btn-sm">제거</button>
                     </div>
                   </li>
                 </ul>
-              </article>
 
-              <article class="card mod-list-card">
-                <div class="section-header">
-                  <h3 class="section-title" style="margin: 0">핵심 구성요소 최신 버전 확인 · 업데이트</h3>
-                  <button type="button" id="btn-check-core-mods" class="btn btn-soft btn-sm">최신 버전 확인</button>
-                </div>
-                <div id="core-mod-list" class="mod-list">
-                  <div class="empty-state">활성화된 Menyoo DX12 / MFG Unlocker 업데이트 상태가 여기에 표시돼요.</div>
-                </div>
+                <ul id="slvk-extra-builtin-list" class="component-list" style="margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--border, rgba(255,255,255,0.08));"></ul>
               </article>
             </div>
 

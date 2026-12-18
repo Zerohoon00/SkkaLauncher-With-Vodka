@@ -203,7 +203,7 @@ fn push_unique_bin(candidates: &mut Vec<PathBuf>, path: PathBuf, check_exists: b
     }
 }
 
-fn extract_7z_to_dir(archive_path: &Path, dest_dir: &Path) -> Result<()> {
+pub(crate) fn extract_7z_to_dir(archive_path: &Path, dest_dir: &Path) -> Result<()> {
     fs::create_dir_all(dest_dir)
         .with_context(|| format!("압축 해제 폴더 생성 실패: {}", dest_dir.display()))?;
 

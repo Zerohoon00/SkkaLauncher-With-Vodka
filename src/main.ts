@@ -241,7 +241,7 @@ function renderStatus(status: AppStatus): void {
   ($('btn-inst-opti') as HTMLButtonElement).disabled = !canSingle;
   ($('btn-inst-mfg') as HTMLButtonElement).disabled = !canSingle;
   $('btn-inst-menyoo').textContent = status.menyoo.installed ? '재설치' : '개별 설치';
-  $('btn-inst-opti').textContent = status.optiscaler.installed ? '재설치' : '개별 설치';
+  $('btn-inst-opti').textContent = 'ZIP·7z 설치';
   $('btn-inst-mfg').textContent = status.mfg.installed ? '재설치' : '개별 설치';
 
   const mToggle = $('btn-toggle-menyoo') as HTMLButtonElement;
@@ -318,9 +318,13 @@ function renderStatus(status: AppStatus): void {
   void refreshHealthPill();
 }
 
-// Integrated Core Mods (Menyoo DX12 & MFG Unlocker inside 모드 관리!)
+// Integrated Core Mods (legacy container guard — unified into #slvk-unified-mods-card)
 function renderCoreMods(): void {
-  const container = $('core-mod-list');
+  const container = document.getElementById('core-mod-list');
+  if (!container) {
+    updateModsDot();
+    return;
+  }
   const rows: { id: 'menyoo' | 'mfg'; name: string; repo: string; enabled: boolean; installed: boolean; version: string }[] = [];
 
   if (currentStatus?.menyoo.installed) {
@@ -456,7 +460,8 @@ function updateModsDot(): void {
 
 async function handleCheckCoreMods(): Promise<void> {
   if (!currentStatus?.vodka_dir) return;
-  const btn = $('btn-check-core-mods') as HTMLButtonElement;
+  const btn = document.getElementById('btn-check-core-mods') as HTMLButtonElement | null;
+  if (!btn) return;
   btn.disabled = true;
   btn.textContent = '확인 중...';
   try {
@@ -1154,8 +1159,11 @@ function init(): void {
     }
   });
   $('btn-inst-menyoo').addEventListener('click', () => void handleInstallSingle('menyoo', $('btn-inst-menyoo') as HTMLButtonElement));
-  $('btn-inst-opti').addEventListener('click', () => void handleInstallSingle('optiscaler', $('btn-inst-opti') as HTMLButtonElement));
+  // btn-inst-opti is handled by slvk_overhaul.ts (ZIP/7z direct install)
   $('btn-inst-mfg').addEventListener('click', () => void handleInstallSingle('mfg', $('btn-inst-mfg') as HTMLButtonElement));
+  document.getElementById('btn-ko-menyoo')?.addEventListener('click', () => {
+    $('ko-sheet').classList.remove('hidden');
+  });
 
   $('btn-toggle-menyoo').addEventListener('click', () => { if (currentStatus) void handleToggleComp('menyoo', !currentStatus.menyoo.enabled); });
   $('btn-lang-menyoo').addEventListener('click', async () => {
@@ -1198,7 +1206,7 @@ function init(): void {
   // Graphics tab handled by setupGraphics() in src/graphics.ts
 
   // Mods tab
-  $('btn-check-core-mods').addEventListener('click', () => void handleCheckCoreMods());
+  document.getElementById('btn-check-core-mods')?.addEventListener('click', () => void handleCheckCoreMods());
   $('btn-add-mod').addEventListener('click', async () => {
     if (!currentStatus?.vodka_dir) { showToast('먼저 경로 설정에서 VODKA 폴더를 지정해 주세요.'); return; }
     const urlInput = $('mod-url-input') as HTMLInputElement;

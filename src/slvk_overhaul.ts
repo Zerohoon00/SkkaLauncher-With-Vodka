@@ -189,7 +189,7 @@ export function setupSlvkOverhaul(ctx: SlvkOverhaulCtx) {
     if (!dir) return;
     const picked = await open({
       multiple: false,
-      filters: [{ name: "ZIP 아카이브", extensions: ["zip"] }],
+      filters: [{ name: "모드 아카이브 (ZIP / 7z)", extensions: ["zip", "7z"] }],
     });
     if (!picked || Array.isArray(picked)) return;
     try {
@@ -229,6 +229,7 @@ export function setupSlvkOverhaul(ctx: SlvkOverhaulCtx) {
         forceEvailVersion: false,
       });
       ctx.toast(msg);
+      await ctx.refreshAll?.();
       await refreshBuiltins();
       await renderConflicts();
       await refreshViceKorSub();
@@ -241,18 +242,109 @@ export function setupSlvkOverhaul(ctx: SlvkOverhaulCtx) {
     }
   });
 
-  // --- 2. 8 Built-in Mods List + Remote GitHub Auto-Update ---
+  // --- OptiScaler: 저장소 열기 + ZIP/7z 직접 설치 ---
+  const handleOptiDirectZipInstall = async (btn?: HTMLButtonElement | null) => {
+    const dir = requireVodkaDir();
+    if (!dir) return;
+    const picked = await open({
+      multiple: false,
+      filters: [{ name: "OptiScaler 아카이브 (ZIP / 7z)", extensions: ["zip", "7z"] }],
+    });
+    if (!picked || Array.isArray(picked)) return;
+    if (btn) btn.disabled = true;
+    try {
+      const msg = await invoke<string>("install_mod_from_zip", {
+        vodkaDir: dir,
+        gameDir: ctx.getGameDir(),
+        dataDir: ctx.getDataDir(),
+        zipPath: picked,
+        forceEvailVersion: false,
+      });
+      ctx.toast(msg);
+      await ctx.refreshAll?.();
+      await refreshBuiltins();
+      await renderConflicts();
+    } catch (e) {
+      ctx.toast(`OptiScaler 직접 설치 실패: ${e}`, true);
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  };
+
+  byId("btn-opti-repo")?.addEventListener("click", () => {
+    void invoke("open_url", { url: "https://github.com/optiscaler/OptiScaler-nightly/releases" });
+  });
+  byId("btn-opti-install-zip")?.addEventListener("click", () => {
+    void handleOptiDirectZipInstall(byId<HTMLButtonElement>("btn-opti-install-zip"));
+  });
+  byId("btn-inst-opti")?.addEventListener("click", () => {
+    void handleOptiDirectZipInstall(byId<HTMLButtonElement>("btn-inst-opti"));
+  });
+
+  // Menyoo / MFG 원격 업데이트 버튼 (통합 관리 행)
+  document.querySelectorAll<HTMLButtonElement>("button[data-slvk-core-upd]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const dir = requireVodkaDir();
+      const id = btn.dataset.slvkCoreUpd;
+      if (!dir || !id) return;
+      btn.disabled = true;
+      const origText = btn.textContent || "원격 업데이트";
+      btn.textContent = "적용 중...";
+      try {
+        const msg = await invoke<string>("install_builtin_mod_online", {
+          vodkaDir: dir,
+          gameDir: ctx.getGameDir(),
+          dataDir: ctx.getDataDir(),
+          id,
+        });
+        ctx.toast(msg);
+        await ctx.refreshAll?.();
+        await refreshBuiltins();
+        await renderConflicts();
+      } catch (e) {
+        ctx.toast(`원격 업데이트 실패: ${e}`, true);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = origText;
+      }
+    });
+  });
+
+  // --- 2. Unified Built-in Mods (5 Extra Builtins in the same component-list + Core update badges) ---
+  const syncCoreUpdateBadges = () => {
+    const pairs: [string, string][] = [
+      ["menyoo", "upd-badge-menyoo"],
+      ["optiscaler", "upd-badge-opti"],
+      ["mfg", "upd-badge-mfg"],
+    ];
+    for (const [id, elId] of pairs) {
+      const el = byId(elId);
+      if (!el) continue;
+      const upd = lastUpdates.get(id);
+      if (upd && upd.update_available && upd.latest_version) {
+        el.textContent = `신규 ${upd.latest_version}`;
+        el.style.display = "inline-flex";
+      } else {
+        el.style.display = "none";
+      }
+    }
+  };
+
   const refreshBuiltins = async () => {
+    syncCoreUpdateBadges();
     const dir = ctx.getVodkaDir();
-    const listEl = byId("slvk-builtin-mods-list");
+    const listEl = byId("slvk-extra-builtin-list");
     if (!listEl) return;
     if (!dir) {
-      listEl.innerHTML = `<p class="subtext">VODKA 폴더를 지정하면 8종 기본 모드 상태를 표시해요.</p>`;
+      listEl.innerHTML = `<li class="component-row ctrl-row"><div class="component-sub">VODKA 폴더를 지정하면 기본 지원 모드 상태를 표시해요.</div></li>`;
       return;
     }
     try {
-      const mods = await invoke<BuiltinModStatus[]>("list_builtin_mods", { vodkaDir: dir });
-      listEl.innerHTML = mods
+      const allMods = await invoke<BuiltinModStatus[]>("list_builtin_mods", { vodkaDir: dir });
+      const extraMods = allMods.filter(
+        (m) => m.id !== "menyoo" && m.id !== "optiscaler" && m.id !== "mfg"
+      );
+      listEl.innerHTML = extraMods
         .map((m) => {
           const upd = lastUpdates.get(m.id);
           const pill = m.installed
@@ -260,44 +352,56 @@ export function setupSlvkOverhaul(ctx: SlvkOverhaulCtx) {
               ? `<span class="status-pill" data-state="ok">활성</span>`
               : `<span class="status-pill" data-state="warn">비활성</span>`
             : `<span class="status-pill">미설치</span>`;
-          const ver = m.version ? `v${escHtml(m.version.replace(/^v/, ""))}` : "-";
+          const ver = m.version ? `v${escHtml(m.version.replace(/^v/, ""))}` : "";
           const updBadge =
             upd && upd.update_available && upd.latest_version
               ? `<span class="status-pill" data-state="warn">신규 ${escHtml(upd.latest_version)}</span>`
               : "";
           const warnHtml = m.warning
-            ? `<div style="color:var(--danger,#f87171); font-size:12px; margin-top:4px;">⚠ ${escHtml(m.warning)}</div>`
+            ? `<div style="color:var(--danger,#f87171); font-size:12px; margin-top:3px;">⚠ ${escHtml(m.warning)}</div>`
             : "";
 
-          let extraBtn = "";
-          if (m.id === "lucia" && m.installed) {
-            extraBtn = `<button type="button" class="btn btn-primary btn-xs" data-slvk-act="launch-lucia">설치기 실행</button>`;
-          } else if (m.id === "evail_speedometer" && m.installed) {
-            extraBtn = `<button type="button" class="btn btn-ghost btn-xs" data-slvk-act="remove-evail">원본 복원</button>`;
+          let extraBtns = "";
+          if (m.id === "kerosene" && m.installed) {
+            extraBtns += `<button type="button" class="btn btn-soft btn-sm" data-slvk-act="toggle-kerosene" data-enable="${m.enabled ? "0" : "1"}">${m.enabled ? "끄기" : "켜기"}</button>`;
           } else if (m.id === "truekeys" && m.installed) {
-            extraBtn = `<button type="button" class="btn btn-soft btn-xs" data-slvk-act="toggle-tk" data-enable="${m.enabled ? "0" : "1"}">${m.enabled ? "끄기" : "켜기"}</button>`;
+            extraBtns += `<button type="button" class="btn btn-soft btn-sm" data-slvk-act="toggle-tk" data-enable="${m.enabled ? "0" : "1"}">${m.enabled ? "끄기" : "켜기"}</button>`;
+          } else if (m.id === "vice_kor_sub") {
+            extraBtns += `<button type="button" class="btn btn-ghost btn-sm" data-slvk-act="goto-korsub">자막 탭</button>`;
+          } else if (m.id === "evail_speedometer" && m.installed) {
+            extraBtns += `<button type="button" class="btn btn-danger-soft btn-sm" data-slvk-act="remove-evail">원본 복원</button>`;
+          } else if (m.id === "lucia") {
+            if (m.installed) {
+              extraBtns += `<button type="button" class="btn btn-primary btn-sm" data-slvk-act="launch-lucia">설치기 실행</button>`;
+            }
+            extraBtns += `<button type="button" class="btn btn-soft btn-sm" data-slvk-act="pick-zip">ZIP 선택</button>`;
           }
+
           const onlineBtn = m.repo
-            ? `<button type="button" class="btn btn-soft btn-xs" data-slvk-act="online-update" data-id="${escHtml(m.id)}">${m.installed ? "원격 업데이트" : "온라인 설치"}</button>`
+            ? `<button type="button" class="btn btn-soft btn-sm" data-slvk-act="online-update" data-id="${escHtml(m.id)}">${m.installed ? "원격 업데이트" : "온라인 설치"}</button>`
+            : "";
+          const repoBtn = m.repo
+            ? `<button type="button" class="btn btn-ghost btn-sm" data-slvk-act="open-repo" data-repo="${escHtml(m.repo)}">저장소</button>`
             : "";
 
           return `
-            <div class="mod-row" style="display:flex; justify-content:space-between; align-items:center; gap:10px; padding:10px 12px; border-radius:10px; background:var(--surface-2, rgba(255,255,255,0.03));">
+            <li class="component-row ctrl-row">
               <div style="min-width:0;">
-                <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
-                  <strong>${escHtml(m.name)}</strong>
+                <div class="component-name" style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+                  <span>${escHtml(m.name)}</span>
                   ${pill}
-                  <span class="subtext num">${ver}</span>
+                  ${ver ? `<span class="subtext num" style="font-weight:400;">${ver}</span>` : ""}
                   ${updBadge}
                 </div>
-                <div class="subtext" style="margin-top:2px;">${escHtml(m.detail)}</div>
+                <div class="component-sub">${escHtml(m.detail)}</div>
                 ${warnHtml}
               </div>
-              <div class="inline-actions" style="flex-shrink:0;">
-                ${extraBtn}
+              <div class="inline-actions wrap">
                 ${onlineBtn}
+                ${extraBtns}
+                ${repoBtn}
               </div>
-            </div>
+            </li>
           `;
         })
         .join("");
@@ -305,6 +409,18 @@ export function setupSlvkOverhaul(ctx: SlvkOverhaulCtx) {
       listEl.querySelectorAll<HTMLButtonElement>("button[data-slvk-act]").forEach((btn) => {
         btn.addEventListener("click", async () => {
           const act = btn.dataset.slvkAct;
+          if (act === "open-repo" && btn.dataset.repo) {
+            void invoke("open_url", { url: `https://github.com/${btn.dataset.repo}` });
+            return;
+          }
+          if (act === "goto-korsub") {
+            document.querySelector<HTMLButtonElement>('[data-subtab-group="mods"] [data-subtab="kor-sub"]')?.click();
+            return;
+          }
+          if (act === "pick-zip") {
+            byId("btn-slvk-pick-zip")?.click();
+            return;
+          }
           btn.disabled = true;
           try {
             if (act === "online-update" && btn.dataset.id) {
@@ -321,6 +437,13 @@ export function setupSlvkOverhaul(ctx: SlvkOverhaulCtx) {
             } else if (act === "remove-evail") {
               const msg = await invoke<string>("remove_evail_speedometer", { vodkaDir: dir });
               ctx.toast(msg);
+            } else if (act === "toggle-kerosene") {
+              const enable = btn.dataset.enable === "1";
+              const msg = await invoke<string>("toggle_kerosene", {
+                vodkaDir: dir,
+                enable,
+              });
+              ctx.toast(msg);
             } else if (act === "toggle-tk") {
               const enable = btn.dataset.enable === "1";
               const msg = await invoke<string>("toggle_truekeys", {
@@ -330,6 +453,7 @@ export function setupSlvkOverhaul(ctx: SlvkOverhaulCtx) {
               });
               ctx.toast(msg);
             }
+            await ctx.refreshAll?.();
             await refreshBuiltins();
             await renderConflicts();
           } catch (e) {
@@ -340,7 +464,7 @@ export function setupSlvkOverhaul(ctx: SlvkOverhaulCtx) {
         });
       });
     } catch (e) {
-      listEl.innerHTML = `<p class="subtext">모드 목록 조회 실패: ${escHtml(String(e))}</p>`;
+      listEl.innerHTML = `<li class="component-row ctrl-row"><div class="component-sub">모드 목록 조회 실패: ${escHtml(String(e))}</div></li>`;
     }
   };
 
