@@ -9,6 +9,15 @@ use std::path::Path;
 use crate::mod_registry::sync_vodka_bindings_for_truekeys;
 
 const GALL_TRUEKEYS_PRESET: &str = include_str!("../assets/truekeys_gall.ini");
+const DEFAULT_TRUEKEYS_PRESET: &str = include_str!("../assets/truekeys_default.ini");
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TrueKeysBindingRow {
+    pub line_index: usize,
+    pub section: String,
+    pub key: String,
+    pub value: String,
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TrueKeysConfigPayload {
@@ -16,8 +25,11 @@ pub struct TrueKeysConfigPayload {
     pub enabled: bool,
     pub ini_exists: bool,
     pub ini_path: String,
+    pub vodka_kbm_enabled: Option<bool>,
+    pub active_preset: String, // "default" | "gall" | "custom"
     pub raw_text: String,
     pub sections: BTreeMap<String, BTreeMap<String, String>>,
+    pub bindings: Vec<TrueKeysBindingRow>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -55,7 +67,68 @@ fn parse_ini(raw: &str) -> BTreeMap<String, BTreeMap<String, String>> {
     map
 }
 
-pub fn get_truekeys_config(vodka_dir: &Path) -> Result<TrueKeysConfigPayload> {
+fn parse_truekeys_bindings(raw: &str) -> Vec<TrueKeysBindingRow> {
+    let mut rows = Vec::new();
+    let mut sec = "General".to_string();
+    for (idx, line) in raw.trim_start_matches('\u{feff}').lines().enumerate() {
+        let t = line.trim();
+        if t.is_empty() || t.starts_with([';', '#']) {
+            continue;
+        }
+        if t.starts_with('[') && t.ends_with(']') {
+            sec = t[1..t.len() - 1].trim().to_string();
+            continue;
+        }
+        let sec_l = sec.to_ascii_lowercase();
+        if sec_l == "options" || sec_l == "mouse" || sec_l == "groups" {
+            continue;
+        }
+        if let Some((k, v)) = t.split_once('=') {
+            let key = k.trim().to_string();
+            let val = v.split('#').next().unwrap_or("").trim().to_string();
+            if !key.is_empty() {
+                rows.push(TrueKeysBindingRow {
+                    line_index: idx,
+                    section: sec.clone(),
+                    key,
+                    value: val,
+                });
+            }
+        }
+    }
+    rows
+}
+
+fn detect_vodka_kbm_enabled(vodka_dir: &Path, data_dir: Option<&Path>) -> Option<bool> {
+    let mut candidates = Vec::new();
+    if let Some(d) = data_dir {
+        candidates.push(d.join("bindings.ini"));
+    }
+    candidates.push(vodka_dir.join("bindings.ini"));
+    for p in candidates {
+        if let Ok(raw) = fs::read_to_string(&p) {
+            for line in raw.lines() {
+                let t = line.trim();
+                if t.starts_with([';', '#']) {
+                    continue;
+                }
+                if let Some((k, v)) = t.split_once('=') {
+                    if k.trim().eq_ignore_ascii_case("Enabled") {
+                        let val = v.split([';', '#']).next().unwrap_or("").trim().to_ascii_lowercase();
+                        return Some(val == "1" || val == "true" || val == "on");
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+fn normalize_preset_cmp(s: &str) -> String {
+    s.trim_start_matches('\u{feff}').replace("\r\n", "\n").trim().to_string()
+}
+
+pub fn get_truekeys_config(vodka_dir: &Path, data_dir: Option<&Path>) -> Result<TrueKeysConfigPayload> {
     let ini_path = vodka_dir.join("truekeys.ini");
     let installed = vodka_dir.join("truekeys.dll").is_file()
         || vodka_dir.join("truekeys.dll.disabled").is_file()
@@ -65,16 +138,29 @@ pub fn get_truekeys_config(vodka_dir: &Path) -> Result<TrueKeysConfigPayload> {
     let raw_text = if ini_exists {
         fs::read_to_string(&ini_path).unwrap_or_default()
     } else {
-        GALL_TRUEKEYS_PRESET.to_string()
+        DEFAULT_TRUEKEYS_PRESET.to_string()
+    };
+    let norm_cur = normalize_preset_cmp(&raw_text);
+    let active_preset = if !ini_exists || norm_cur == normalize_preset_cmp(DEFAULT_TRUEKEYS_PRESET) {
+        "default".to_string()
+    } else if norm_cur == normalize_preset_cmp(GALL_TRUEKEYS_PRESET) {
+        "gall".to_string()
+    } else {
+        "custom".to_string()
     };
     let sections = parse_ini(&raw_text);
+    let bindings = parse_truekeys_bindings(&raw_text);
+    let vodka_kbm_enabled = detect_vodka_kbm_enabled(vodka_dir, data_dir);
     Ok(TrueKeysConfigPayload {
         installed,
         enabled,
         ini_exists,
         ini_path: ini_path.to_string_lossy().to_string(),
+        vodka_kbm_enabled,
+        active_preset,
         raw_text,
         sections,
+        bindings,
     })
 }
 
@@ -85,7 +171,20 @@ pub fn save_truekeys_raw(vodka_dir: &Path, raw_text: &str) -> Result<String> {
     }
     fs::write(&ini_path, raw_text)
         .with_context(|| format!("truekeys.ini 저장 실패: {}", ini_path.display()))?;
-    Ok("truekeys.ini 설정을 저장했습니다. (기존 파일은 .skka.bak으로 백업됨)".into())
+    Ok("truekeys.ini 설정을 저장했습니다.".into())
+}
+
+pub fn apply_truekeys_default_preset(vodka_dir: &Path, data_dir: Option<&Path>) -> Result<String> {
+    save_truekeys_raw(vodka_dir, DEFAULT_TRUEKEYS_PRESET)?;
+    let sync = if vodka_dir.join("truekeys.dll").is_file() {
+        format!(
+            " · {}",
+            sync_vodka_bindings_for_truekeys(vodka_dir, data_dir, true)?
+        )
+    } else {
+        String::new()
+    };
+    Ok(format!("TrueKeys (기본) 공식 프리셋을 truekeys.ini에 적용했습니다.{sync}"))
 }
 
 pub fn apply_truekeys_gall_preset(vodka_dir: &Path, data_dir: Option<&Path>) -> Result<String> {
@@ -98,7 +197,90 @@ pub fn apply_truekeys_gall_preset(vodka_dir: &Path, data_dir: Option<&Path>) -> 
     } else {
         String::new()
     };
-    Ok(format!("TrueKeys 갤산 바인딩 프리셋을 truekeys.ini에 적용했습니다.{sync}"))
+    Ok(format!("TrueKeys (갤산) 바인딩 프리셋을 truekeys.ini에 적용했습니다.{sync}"))
+}
+
+/// Update a single `[options]` or `[mouse]` key in `truekeys.ini` in-place.
+pub fn update_truekeys_option(
+    vodka_dir: &Path,
+    section: &str,
+    key: &str,
+    value: &str,
+) -> Result<String> {
+    let ini_path = vodka_dir.join("truekeys.ini");
+    let raw = if ini_path.is_file() {
+        fs::read_to_string(&ini_path).unwrap_or_default()
+    } else {
+        DEFAULT_TRUEKEYS_PRESET.to_string()
+    };
+    let newline = if raw.contains("\r\n") { "\r\n" } else { "\n" };
+    let mut lines: Vec<String> = raw.lines().map(|l| l.to_string()).collect();
+    let mut cur_sec = String::new();
+    let mut replaced = false;
+    let mut sec_line_idx: Option<usize> = None;
+
+    for (i, line) in lines.iter_mut().enumerate() {
+        let t = line.trim();
+        if t.starts_with('[') && t.ends_with(']') {
+            cur_sec = t[1..t.len() - 1].trim().to_string();
+            if cur_sec.eq_ignore_ascii_case(section) {
+                sec_line_idx = Some(i);
+            }
+            continue;
+        }
+        if cur_sec.eq_ignore_ascii_case(section) && !t.is_empty() && !t.starts_with([';', '#']) {
+            if let Some((k, _)) = t.split_once('=') {
+                if k.trim().eq_ignore_ascii_case(key) {
+                    *line = format!("{} = {}", k.trim(), value.trim());
+                    replaced = true;
+                    break;
+                }
+            }
+        }
+    }
+
+    if !replaced {
+        if let Some(pos) = sec_line_idx {
+            lines.insert(pos + 1, format!("{} = {}", key.trim(), value.trim()));
+        } else {
+            lines.push(String::new());
+            lines.push(format!("[{section}]"));
+            lines.push(format!("{} = {}", key.trim(), value.trim()));
+        }
+    }
+
+    fs::write(&ini_path, lines.join(newline) + newline)?;
+    Ok(format!("TrueKeys [{section}] {key} = {value} 저장됨"))
+}
+
+/// Rebind the left-hand key of a specific line in `truekeys.ini` preserving right-hand actions & comments.
+pub fn rebind_truekeys_line(
+    vodka_dir: &Path,
+    line_index: usize,
+    new_key: &str,
+) -> Result<String> {
+    let clean_key = new_key.trim();
+    if clean_key.is_empty() {
+        bail!("새 키 이름이 비어 있습니다.");
+    }
+    let ini_path = vodka_dir.join("truekeys.ini");
+    let raw = if ini_path.is_file() {
+        fs::read_to_string(&ini_path).unwrap_or_default()
+    } else {
+        DEFAULT_TRUEKEYS_PRESET.to_string()
+    };
+    let newline = if raw.contains("\r\n") { "\r\n" } else { "\n" };
+    let mut lines: Vec<String> = raw.trim_start_matches('\u{feff}').lines().map(|l| l.to_string()).collect();
+    let Some(target) = lines.get_mut(line_index) else {
+        bail!("유효하지 않은 바인딩 라인 번호입니다: {line_index}");
+    };
+    let Some((_, rhs)) = target.split_once('=') else {
+        bail!("해당 라인은 키 바인딩 형식이 아닙니다.");
+    };
+    let rhs_owned = rhs.to_string();
+    *target = format!("{clean_key} ={rhs_owned}");
+    fs::write(&ini_path, lines.join(newline) + newline)?;
+    Ok(format!("TrueKeys 키 변경 저장됨 → {clean_key}"))
 }
 
 pub fn import_truekeys_ini(vodka_dir: &Path, src_path: &Path) -> Result<String> {
@@ -546,24 +728,32 @@ pub fn get_all_mod_hotkeys(vodka_dir: &Path) -> Vec<ModHotkeyEntry> {
         });
     }
 
-    // Detect duplicate active keys across DIFFERENT mods (skip "없음" / empty)
+    // Detect duplicate active keys (ignore unset / auto / none / disabled placeholders)
+    let is_ignorable_key = |k: &str| -> bool {
+        let u = k.trim().to_ascii_uppercase();
+        u.is_empty()
+            || matches!(
+                u.as_str(),
+                "0" | "없음" | "NONE" | "AUTO" | "자동" | "DEFAULT" | "DISABLED" | "UNBOUND" | "OFF" | "FALSE"
+            )
+    };
     let snapshot: Vec<(String, String, String)> = entries
         .iter()
         .map(|e| {
             (
                 e.mod_id.clone(),
                 format!("{} ({})", e.mod_name, e.action),
-                e.key_name.to_ascii_uppercase(),
+                e.key_name.trim().to_ascii_uppercase(),
             )
         })
         .collect();
     for (idx, entry) in entries.iter_mut().enumerate() {
-        let my_key = entry.key_name.to_ascii_uppercase();
-        if my_key.is_empty() || my_key == "없음" || my_key == "NONE" || my_key == "0" {
+        let my_key = entry.key_name.trim().to_ascii_uppercase();
+        if is_ignorable_key(&my_key) {
             continue;
         }
         for (j, (_, other_label, other_key)) in snapshot.iter().enumerate() {
-            if idx != j && my_key == *other_key {
+            if idx != j && !is_ignorable_key(other_key) && my_key == *other_key {
                 entry.conflict_with.push(other_label.clone());
             }
         }
@@ -613,12 +803,16 @@ pub fn save_mod_hotkey(
             write_ini_key(&path, sec, k, val)?;
         }
         "optiscaler" => {
-            let vk = name_to_vk(clean)
-                .context("지원되는 키 이름(Insert, Home, PageUp, F1~F12, 없음 등)을 입력해 주세요.")?;
             let path = vodka_dir.join("OptiScaler.ini");
             let k = key_id.filter(|s| !s.is_empty()).unwrap_or("ShortcutKey");
             let sec = section.filter(|s| !s.is_empty()).unwrap_or("Menu");
-            write_ini_key(&path, sec, k, &vk.to_string())?;
+            if clean.eq_ignore_ascii_case("auto") {
+                write_ini_key(&path, sec, k, "auto")?;
+            } else {
+                let vk = name_to_vk(clean)
+                    .context("지원되는 키 이름(Insert, Home, PageUp, F1~F12, auto, 없음 등)을 입력해 주세요.")?;
+                write_ini_key(&path, sec, k, &vk.to_string())?;
+            }
         }
         "reshade" => {
             let vk = name_to_vk(clean)

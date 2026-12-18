@@ -1008,7 +1008,7 @@
           <section id="panel-kbm" class="tab-panel" role="tabpanel">
             <div class="subtab-bar" data-subtab-group="kbm" role="tablist" aria-label="조작 설정 분류">
               <button type="button" class="subtab-btn active" data-subtab="vodka-kbm" role="tab" aria-selected="true">VODKA 기본 키마</button>
-              <button type="button" class="subtab-btn" data-subtab="truekeys" role="tab" aria-selected="false">TrueKeys (갤산 바인딩)</button>
+              <button type="button" class="subtab-btn" data-subtab="truekeys" role="tab" aria-selected="false">TrueKeys 설정</button>
               <button type="button" class="subtab-btn" data-subtab="mod-hotkeys" role="tab" aria-selected="false">모드별 단축키</button>
             </div>
 
@@ -1029,32 +1029,100 @@
               <div id="kbm-root" class="mod-list"></div>
             </div>
 
-            <!-- KBM 서브패널 2: TrueKeys & 갤산 바인딩 -->
+            <!-- KBM 서브패널 2: TrueKeys 비주얼 설정 (상태 대시보드 + 기본/갤산 프리셋 + 실시간 키 편집) -->
             <div class="subpanel" data-subtab-group="kbm" data-subtab="truekeys" hidden>
-              <article class="card">
-                <div class="section-header">
+              <article class="card slvk-mods-hub">
+                <div class="slvk-hub-header">
                   <div>
-                    <h3 class="section-title" style="margin: 0">TrueKeys 네이티브 키마 · 갤산 바인딩 설정</h3>
-                    <p id="tk-status-text" class="subtext">상태 확인 중...</p>
+                    <h2 class="slvk-hub-title">TrueKeys 네이티브 키보드 · 마우스</h2>
+                    <p class="slvk-hub-desc">TrueKeys와 VODKA 내장 키마의 활성 상태를 한눈에 확인하고, 기본/갤산 프리셋 전환 및 키 바인딩을 실시간으로 수정해요.</p>
                   </div>
-                  <div class="inline-actions wrap">
-                    <button type="button" id="btn-tk-toggle" class="btn btn-soft btn-sm">TrueKeys 켜기/끄기</button>
-                    <button type="button" id="btn-tk-apply-gall" class="btn btn-primary btn-sm">갤산 바인딩 적용</button>
+                  <div class="slvk-hub-actions">
                     <button type="button" id="btn-tk-import-ini" class="btn btn-soft btn-sm">외부 INI 불러오기</button>
-                    <button type="button" id="btn-tk-save-raw" class="btn btn-primary btn-sm">truekeys.ini 저장</button>
+                    <button type="button" id="btn-tk-refresh" class="btn btn-ghost btn-sm">새로고침</button>
                   </div>
                 </div>
-                <textarea id="tk-raw-editor" rows="18" spellcheck="false" style="width:100%; margin-top:12px; font-family:monospace; font-size:12.5px; padding:10px; border-radius:10px; border:1px solid var(--border, rgba(255,255,255,0.12)); background:var(--surface-2, rgba(0,0,0,0.25)); color:inherit;"></textarea>
+
+                <!-- 2열 상태 카드 (TrueKeys 상태 + VODKA 내장 키마 연동 상태) -->
+                <div class="tk-status-grid">
+                  <div id="tk-state-tile" class="mod-tile" data-state="uninstalled">
+                    <div class="mod-tile-main">
+                      <div class="mod-tile-head">
+                        <span class="mod-tile-name">TrueKeys 모드</span>
+                        <span id="tk-pill-main" class="state-badge state-badge-muted">확인 중</span>
+                      </div>
+                      <div id="tk-status-text" class="mod-tile-meta">상태를 확인하는 중...</div>
+                    </div>
+                    <div class="mod-tile-actions">
+                      <button type="button" id="btn-tk-toggle" class="btn btn-sm btn-soft">켜기/끄기</button>
+                    </div>
+                  </div>
+
+                  <div id="tk-vodka-kbm-tile" class="mod-tile" data-state="uninstalled">
+                    <div class="mod-tile-main">
+                      <div class="mod-tile-head">
+                        <span class="mod-tile-name">VODKA 내장 키마</span>
+                        <span id="tk-pill-vodka" class="state-badge state-badge-muted">확인 중</span>
+                      </div>
+                      <div id="tk-vodka-kbm-desc" class="mod-tile-meta">bindings.ini Enabled 상태 확인 중...</div>
+                    </div>
+                    <div class="mod-tile-actions">
+                      <button type="button" id="btn-tk-sync-vodka" class="btn btn-sm btn-soft" style="display:none;">내장 키마 끄기</button>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- 프리셋 전환 바: TrueKeys (기본) / TrueKeys (갤산) -->
+                <div class="tk-preset-bar">
+                  <div class="tk-preset-info">
+                    <strong class="tk-preset-title">바인딩 프리셋 선택</strong>
+                    <span id="tk-preset-badge" class="state-badge state-badge-muted">확인 중</span>
+                  </div>
+                  <div class="tk-preset-btns">
+                    <button type="button" id="btn-tk-apply-default" class="btn btn-soft btn-sm">TrueKeys (기본)</button>
+                    <button type="button" id="btn-tk-apply-gall" class="btn btn-soft btn-sm">TrueKeys (갤산)</button>
+                  </div>
+                </div>
+
+                <!-- 비주얼 마우스 · 일반 옵션 (실시간 자동 저장) -->
+                <div class="slvk-group-label" style="margin-top: 6px;">마우스 · 일반 옵션 (변경 시 실시간 저장)</div>
+                <div id="tk-visual-options" class="tk-options-grid"></div>
+
+                <!-- 비주얼 키 바인딩 에디터 (검색 + 섹션별 접기/펼치기 + 키 눌러 즉시 저장) -->
+                <div class="slvk-group-label" style="margin-top: 10px;">키 바인딩 편집 (클릭 후 키를 누르면 즉시 저장)</div>
+                <div class="tk-bind-toolbar">
+                  <input type="text" id="tk-bind-search" class="input-field tk-search-input" placeholder="키 이름 또는 동작 검색 (예: Space, JUMP, VEH_HORN, MAP...)" />
+                  <button type="button" id="btn-tk-expand-all" class="btn btn-soft btn-sm">모두 펼치기</button>
+                  <button type="button" id="btn-tk-collapse-all" class="btn btn-soft btn-sm">모두 접기</button>
+                </div>
+                <div id="tk-visual-bindings" class="hk-accordion-list"></div>
+
+                <!-- 고급: 원본 INI 직접 편집 (접이식) -->
+                <details class="hk-accordion" style="margin-top: 8px;">
+                  <summary class="hk-accordion-head">
+                    <div class="hk-acc-left">
+                      <span class="hk-acc-chevron" aria-hidden="true">▸</span>
+                      <strong class="hk-acc-title">고급: truekeys.ini 원본 직접 편집</strong>
+                    </div>
+                    <span class="hk-acc-path">수동 수정용</span>
+                  </summary>
+                  <div class="hk-accordion-body">
+                    <div style="display:flex; justify-content:flex-end;">
+                      <button type="button" id="btn-tk-save-raw" class="btn btn-primary btn-sm">원본 INI 저장</button>
+                    </div>
+                    <textarea id="tk-raw-editor" rows="14" spellcheck="false" style="width:100%; font-family:monospace; font-size:12.5px; padding:10px; border-radius:10px; border:1px solid var(--border); background:var(--input-bg); color:var(--text-strong);"></textarea>
+                  </div>
+                </details>
               </article>
             </div>
 
-            <!-- KBM 서브패널 3: 모드별 단축키 (아코디언 접기/펼치기 + 키 직접 캡처) -->
+            <!-- KBM 서브패널 3: 모드별 단축키 (아코디언 접기/펼치기 + 실시간 자동 저장) -->
             <div class="subpanel" data-subtab-group="kbm" data-subtab="mod-hotkeys" hidden>
               <article class="card slvk-mods-hub">
                 <div class="slvk-hub-header">
                   <div>
                     <h2 class="slvk-hub-title">모드별 전체 단축키 설정</h2>
-                    <p class="slvk-hub-desc">모드를 눌러 펼친 뒤 키 입력 칸을 클릭하고 원하는 키를 누르면 바로 입력돼요. 중복된 키는 자동으로 빨간 경고로 표시해요.</p>
+                    <p class="slvk-hub-desc">모드를 펼쳐 키 입력 칸을 클릭하고 원하는 키를 누르면 별도 저장 버튼 없이 바로 실시간 저장돼요. (해제: Esc · 자동: auto)</p>
                   </div>
                   <div class="slvk-hub-actions">
                     <button type="button" id="btn-hk-expand-all" class="btn btn-soft btn-sm">모두 펼치기</button>

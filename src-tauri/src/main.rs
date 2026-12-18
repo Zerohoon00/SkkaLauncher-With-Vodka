@@ -2847,8 +2847,12 @@ fn save_vice_kor_sub_settings(
 
 // --- Phase 5: TrueKeys (Gall preset) & Unified Mod Hotkeys ---
 #[tauri::command]
-fn get_truekeys_config(vodka_dir: String) -> Result<mod_keybinds::TrueKeysConfigPayload, String> {
-    mod_keybinds::get_truekeys_config(Path::new(vodka_dir.trim())).map_err(|e| e.to_string())
+fn get_truekeys_config(
+    vodka_dir: String,
+    data_dir: Option<String>,
+) -> Result<mod_keybinds::TrueKeysConfigPayload, String> {
+    let dd = data_dir.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(Path::new);
+    mod_keybinds::get_truekeys_config(Path::new(vodka_dir.trim()), dd).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -2858,9 +2862,40 @@ fn save_truekeys_raw(vodka_dir: String, raw_text: String) -> Result<String, Stri
 }
 
 #[tauri::command]
+fn apply_truekeys_default_preset(
+    vodka_dir: String,
+    data_dir: Option<String>,
+) -> Result<String, String> {
+    let dd = data_dir.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(Path::new);
+    mod_keybinds::apply_truekeys_default_preset(Path::new(vodka_dir.trim()), dd)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 fn apply_truekeys_gall_preset(vodka_dir: String, data_dir: Option<String>) -> Result<String, String> {
     let dd = data_dir.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(Path::new);
     mod_keybinds::apply_truekeys_gall_preset(Path::new(vodka_dir.trim()), dd)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn update_truekeys_option(
+    vodka_dir: String,
+    section: String,
+    key: String,
+    value: String,
+) -> Result<String, String> {
+    mod_keybinds::update_truekeys_option(Path::new(vodka_dir.trim()), &section, &key, &value)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn rebind_truekeys_line(
+    vodka_dir: String,
+    line_index: usize,
+    new_key: String,
+) -> Result<String, String> {
+    mod_keybinds::rebind_truekeys_line(Path::new(vodka_dir.trim()), line_index, &new_key)
         .map_err(|e| e.to_string())
 }
 
@@ -3098,7 +3133,10 @@ fn main() {
             save_vice_kor_sub_settings,
             get_truekeys_config,
             save_truekeys_raw,
+            apply_truekeys_default_preset,
             apply_truekeys_gall_preset,
+            update_truekeys_option,
+            rebind_truekeys_line,
             import_truekeys_ini,
             toggle_truekeys,
             get_all_mod_hotkeys,

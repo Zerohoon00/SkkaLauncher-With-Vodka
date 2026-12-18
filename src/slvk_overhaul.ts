@@ -86,12 +86,23 @@ interface ViceSubSettings {
   dispatch_enabled: boolean;
 }
 
+interface TrueKeysBindingRow {
+  line_index: number;
+  section: string;
+  key: string;
+  value: string;
+}
+
 interface TrueKeysConfigPayload {
   installed: boolean;
   enabled: boolean;
   ini_exists: boolean;
   ini_path: string;
+  vodka_kbm_enabled: boolean | null;
+  active_preset: string; // "default" | "gall" | "custom"
   raw_text: string;
+  sections: Record<string, Record<string, string>>;
+  bindings: TrueKeysBindingRow[];
 }
 
 interface ModHotkeyEntry {
@@ -695,7 +706,226 @@ export function setupSlvkOverhaul(ctx: SlvkOverhaulCtx) {
     }
   });
 
-  // --- 4. TrueKeys (Gall Binding Preset) & Unified Mod Hotkeys ---
+  // --- 4. TrueKeys Visual Editor (Default / Gall Preset + Realtime Save) & Unified Mod Hotkeys ---
+  let lastTkPayload: TrueKeysConfigPayload | null = null;
+
+  const TK_SECTION_LABELS: Record<string, string> = {
+    common: "공통 키 (common)",
+    foot: "도보 조작 (foot)",
+    "aim : -": "조준 (aim)",
+    "wheel : -": "무기 휠 (wheel)",
+    vehicle: "차량 공통 (vehicle)",
+    "car : vehicle": "자동차 (car)",
+    "motorbike : vehicle": "오토바이 (motorbike)",
+    "bicycle : vehicle": "자전거 (bicycle)",
+    "boat : vehicle": "보트 (boat)",
+    "heli : vehicle": "헬리콥터 (heli)",
+    "plane : vehicle": "비행기 (plane)",
+    "passenger : vehicle": "동승자 (passenger)",
+    "menu : -": "메뉴 탐색 (menu)",
+    "map : -": "지도 (map)",
+    "phone_wasd : -": "휴대폰 (phone)",
+    "radio : -": "라디오 (radio)",
+    "minigame : -": "미니게임 (minigame)",
+    native: "네이티브 액션 매핑 (native)",
+  };
+
+  const renderTkVisualOptions = (payload: TrueKeysConfigPayload, dir: string) => {
+    const optEl = byId("tk-visual-options");
+    if (!optEl) return;
+    const mouse = payload.sections["mouse"] || {};
+    const opts = payload.sections["options"] || {};
+
+    type OptDef =
+      | { kind: "num"; sec: "mouse" | "options"; key: string; title: string; desc: string; val: string; step: string; min: string; max: string }
+      | { kind: "bool"; sec: "mouse" | "options"; key: string; title: string; desc: string; val: string; onVal: string; offVal: string }
+      | { kind: "select"; sec: "mouse" | "options"; key: string; title: string; desc: string; val: string; choices: [string, string][] };
+
+    const defs: OptDef[] = [
+      { kind: "num", sec: "mouse", key: "sensitivity", title: "일반 시점 감도", desc: "기본 마우스 시점 이동 속도", val: mouse["sensitivity"] ?? "0.5", step: "0.05", min: "0.05", max: "5" },
+      { kind: "num", sec: "mouse", key: "aim_sensitivity", title: "조준 감도 배율", desc: "정조준 상태 마우스 감도", val: mouse["aim_sensitivity"] ?? "1.0", step: "0.05", min: "0.1", max: "5" },
+      { kind: "num", sec: "mouse", key: "vehicle_sensitivity", title: "차량 시점 감도", desc: "차량 탑승 시 마우스 감도", val: mouse["vehicle_sensitivity"] ?? "1.0", step: "0.05", min: "0.1", max: "5" },
+      { kind: "bool", sec: "mouse", key: "invert_y", title: "Y축 상하 반전", desc: "마우스 상하 시점 방향 반전", val: mouse["invert_y"] ?? "false", onVal: "true", offVal: "false" },
+      { kind: "select", sec: "mouse", key: "vehicle_auto_center", title: "차량 카메라 자동 정렬", desc: "주행 중 시점 자동 중앙 복귀", val: mouse["vehicle_auto_center"] ?? "auto", choices: [["auto", "자동 (auto)"], ["on", "켜기 (on)"], ["off", "끄기 (off)"]] },
+      { kind: "bool", sec: "mouse", key: "menu_cursor", title: "메뉴 마우스 커서", desc: "일시정지·지도 화면에서 마우스 포인터 표시", val: mouse["menu_cursor"] ?? "true", onVal: "true", offVal: "false" },
+      { kind: "bool", sec: "mouse", key: "confine_cursor", title: "창 안에 커서 가두기", desc: "듀얼 모니터에서 커서 이탈 방지", val: mouse["confine_cursor"] ?? "true", onVal: "true", offVal: "false" },
+      { kind: "num", sec: "options", key: "tap_ms", title: "짧게 누르기 판정 (ms)", desc: "탭 입력 인식 시간 (기본 120ms)", val: opts["tap_ms"] ?? "120", step: "10", min: "40", max: "500" },
+      { kind: "num", sec: "options", key: "hold_ms", title: "길게 누르기 판정 (ms)", desc: "홀드 입력 인식 시간 (기본 220ms)", val: opts["hold_ms"] ?? "220", step: "10", min: "80", max: "800" },
+      { kind: "num", sec: "options", key: "map_pan_speed", title: "지도 드래그 속도", desc: "지도 화면 이동 속도 (기본 300)", val: opts["map_pan_speed"] ?? "300", step: "20", min: "50", max: "1000" },
+    ];
+
+    optEl.innerHTML = defs
+      .map((d) => {
+        let ctrl = "";
+        if (d.kind === "num") {
+          ctrl = `<input type="number" class="hk-key-input" style="width:92px;" data-tk-opt-sec="${d.sec}" data-tk-opt-key="${d.key}" value="${escHtml(d.val)}" step="${d.step}" min="${d.min}" max="${d.max}" />`;
+        } else if (d.kind === "bool") {
+          const isOn = d.val.toLowerCase() === "true" || d.val.toLowerCase() === "on" || d.val === "1";
+          ctrl = `<button type="button" class="btn btn-xs ${isOn ? "btn-state-on" : "btn-soft"}" data-tk-opt-bool="1" data-tk-opt-sec="${d.sec}" data-tk-opt-key="${d.key}" data-on="${d.onVal}" data-off="${d.offVal}" data-cur="${isOn ? "1" : "0"}">${isOn ? "켜짐" : "꺼짐"}</button>`;
+        } else {
+          ctrl = `<select class="hk-key-input" style="width:128px; text-align:left;" data-tk-opt-sec="${d.sec}" data-tk-opt-key="${d.key}">${d.choices
+            .map(([v, lbl]) => `<option value="${escHtml(v)}" ${d.val.toLowerCase() === v ? "selected" : ""}>${escHtml(lbl)}</option>`)
+            .join("")}</select>`;
+        }
+        return `
+          <div class="tk-opt-card">
+            <div class="tk-opt-info">
+              <div class="hk-row-title">${escHtml(d.title)}</div>
+              <div class="hk-row-desc">${escHtml(d.desc)}</div>
+            </div>
+            <div class="hk-row-ctrl">${ctrl}</div>
+          </div>
+        `;
+      })
+      .join("");
+
+    optEl.querySelectorAll<HTMLInputElement | HTMLSelectElement>("[data-tk-opt-key]:not([data-tk-opt-bool])").forEach((el) => {
+      el.addEventListener("change", async () => {
+        const sec = el.dataset.tkOptSec;
+        const key = el.dataset.tkOptKey;
+        if (!sec || !key) return;
+        try {
+          const msg = await invoke<string>("update_truekeys_option", {
+            vodkaDir: dir,
+            section: sec,
+            key,
+            value: el.value,
+          });
+          ctx.toast(msg);
+        } catch (e) {
+          ctx.toast(`옵션 저장 실패: ${e}`, true);
+        }
+      });
+    });
+
+    optEl.querySelectorAll<HTMLButtonElement>("button[data-tk-opt-bool]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const sec = btn.dataset.tkOptSec;
+        const key = btn.dataset.tkOptKey;
+        const nextOn = btn.dataset.cur !== "1";
+        const val = nextOn ? btn.dataset.on || "true" : btn.dataset.off || "false";
+        if (!sec || !key) return;
+        try {
+          const msg = await invoke<string>("update_truekeys_option", {
+            vodkaDir: dir,
+            section: sec,
+            key,
+            value: val,
+          });
+          ctx.toast(msg);
+          btn.dataset.cur = nextOn ? "1" : "0";
+          btn.textContent = nextOn ? "켜짐" : "꺼짐";
+          btn.className = `btn btn-xs ${nextOn ? "btn-state-on" : "btn-soft"}`;
+        } catch (e) {
+          ctx.toast(`옵션 저장 실패: ${e}`, true);
+        }
+      });
+    });
+  };
+
+  const renderTkVisualBindings = (payload: TrueKeysConfigPayload, dir: string) => {
+    const wrap = byId("tk-visual-bindings");
+    if (!wrap) return;
+    const query = (byId<HTMLInputElement>("tk-bind-search")?.value || "").trim().toLowerCase();
+    const filtered = payload.bindings.filter((b) => {
+      if (!query) return true;
+      return (
+        b.key.toLowerCase().includes(query) ||
+        b.value.toLowerCase().includes(query) ||
+        b.section.toLowerCase().includes(query)
+      );
+    });
+
+    if (!filtered.length) {
+      wrap.innerHTML = `<p class="subtext">검색 조건과 일치하는 TrueKeys 키 바인딩이 없습니다.</p>`;
+      return;
+    }
+
+    const groups = new Map<string, TrueKeysBindingRow[]>();
+    for (const row of filtered) {
+      let arr = groups.get(row.section);
+      if (!arr) {
+        arr = [];
+        groups.set(row.section, arr);
+      }
+      arr.push(row);
+    }
+
+    const openSections = new Set<string>();
+    wrap.querySelectorAll<HTMLDetailsElement>("details.hk-accordion[open]").forEach((d) => {
+      if (d.dataset.tkSec) openSections.add(d.dataset.tkSec);
+    });
+
+    const parts: string[] = [];
+    for (const [sec, rows] of groups.entries()) {
+      const label = TK_SECTION_LABELS[sec] || `[${sec}]`;
+      const isOpen = query.length > 0 || (openSections.size > 0 ? openSections.has(sec) : sec === "foot" || sec === "vehicle");
+      const rowsHtml = rows
+        .map(
+          (r) => `
+          <div class="hk-row">
+            <div class="hk-row-info">
+              <div class="hk-row-title" style="font-size:13px; word-break:break-word;">${escHtml(r.value || "(빈 매핑)")}</div>
+            </div>
+            <div class="hk-row-ctrl">
+              <input
+                type="text"
+                class="hk-key-input"
+                data-tk-line="${r.line_index}"
+                value="${escHtml(r.key)}"
+                title="클릭 후 원하는 키를 누르면 즉시 저장됩니다"
+              />
+            </div>
+          </div>
+        `
+        )
+        .join("");
+      parts.push(`
+        <details class="hk-accordion" data-tk-sec="${escHtml(sec)}" ${isOpen ? "open" : ""}>
+          <summary class="hk-accordion-head">
+            <div class="hk-acc-left">
+              <span class="hk-acc-chevron" aria-hidden="true">▸</span>
+              <strong class="hk-acc-title">${escHtml(label)}</strong>
+              <span class="state-badge state-badge-muted num">${rows.length}개</span>
+            </div>
+          </summary>
+          <div class="hk-accordion-body">${rowsHtml}</div>
+        </details>
+      `);
+    }
+    wrap.innerHTML = parts.join("");
+
+    wrap.querySelectorAll<HTMLInputElement>("input[data-tk-line]").forEach((inp) => {
+      const saveLine = async (newKey: string) => {
+        const lineIdx = Number(inp.dataset.tkLine);
+        if (Number.isNaN(lineIdx) || !newKey.trim()) return;
+        try {
+          const msg = await invoke<string>("rebind_truekeys_line", {
+            vodkaDir: dir,
+            lineIndex: lineIdx,
+            newKey: newKey.trim(),
+          });
+          inp.classList.add("hk-saved-flash");
+          setTimeout(() => inp.classList.remove("hk-saved-flash"), 700);
+          ctx.toast(msg);
+        } catch (e) {
+          ctx.toast(`키 변경 실패: ${e}`, true);
+        }
+      };
+      inp.addEventListener("focus", () => inp.select());
+      inp.addEventListener("keydown", (ev) => {
+        const captured = keyEventToLabel(ev);
+        if (!captured || captured === "없음") return;
+        ev.preventDefault();
+        inp.value = captured;
+        void saveLine(captured);
+      });
+      inp.addEventListener("change", () => {
+        void saveLine(inp.value);
+      });
+    });
+  };
+
   const refreshTrueKeys = async () => {
     const dir = ctx.getVodkaDir();
     const statusEl = byId("tk-status-text");
@@ -705,18 +935,132 @@ export function setupSlvkOverhaul(ctx: SlvkOverhaulCtx) {
       return;
     }
     try {
-      const payload = await invoke<TrueKeysConfigPayload>("get_truekeys_config", { vodkaDir: dir });
+      const payload = await invoke<TrueKeysConfigPayload>("get_truekeys_config", {
+        vodkaDir: dir,
+        dataDir: ctx.getDataDir(),
+      });
+      lastTkPayload = payload;
       lastTkEnabled = payload.enabled;
-      if (statusEl) {
-        statusEl.textContent = payload.installed
-          ? `TrueKeys ${payload.enabled ? "활성화됨" : "비활성화됨"} · ${payload.ini_exists ? "truekeys.ini 적용 중" : "truekeys.ini 미생성 (갤산 프리셋 미리보기)"}`
-          : "TrueKeys 미설치 (모드 탭에서 온라인 설치 또는 ZIP 업로드 가능)";
+
+      // 1) TrueKeys 상태 타일 (초록=활성, 빨강=비활성, 중립=미설치)
+      const tkTile = byId("tk-state-tile");
+      const tkPill = byId("tk-pill-main");
+      const tkToggleBtn = byId<HTMLButtonElement>("btn-tk-toggle");
+      const tkState = !payload.installed ? "uninstalled" : payload.enabled ? "active" : "disabled";
+      if (tkTile) tkTile.dataset.state = tkState;
+      if (tkPill) {
+        tkPill.textContent = !payload.installed ? "미설치" : payload.enabled ? "활성화됨" : "비활성화됨";
+        tkPill.className = `state-badge ${tkState === "active" ? "state-badge-ok" : tkState === "disabled" ? "state-badge-off" : "state-badge-muted"}`;
       }
+      if (statusEl) {
+        statusEl.textContent = !payload.installed
+          ? "TrueKeys 미설치 · 모드 탭에서 온라인 설치 또는 ZIP 업로드 가능"
+          : payload.enabled
+            ? "truekeys.dll 활성 · 게임 실행 시 TrueKeys 입력이 적용돼요."
+            : "truekeys.dll.disabled 상태 · 현재 꺼져 있어요.";
+      }
+      if (tkToggleBtn) {
+        tkToggleBtn.disabled = !payload.installed;
+        tkToggleBtn.textContent = payload.enabled ? "TrueKeys 끄기" : "TrueKeys 켜기";
+        tkToggleBtn.className = `btn btn-sm ${payload.enabled ? "btn-state-off" : "btn-state-on"}`;
+      }
+
+      // 2) VODKA 내장 키마 연동 상태 타일 (충돌 여부 직관화)
+      const vkTile = byId("tk-vodka-kbm-tile");
+      const vkPill = byId("tk-pill-vodka");
+      const vkDesc = byId("tk-vodka-kbm-desc");
+      const vkSyncBtn = byId<HTMLButtonElement>("btn-tk-sync-vodka");
+      const vkEnabled = payload.vodka_kbm_enabled;
+      if (payload.enabled && vkEnabled === true) {
+        if (vkTile) vkTile.dataset.state = "disabled"; // 빨강 경고 (충돌!)
+        if (vkPill) {
+          vkPill.textContent = "충돌 위험 (켜짐)";
+          vkPill.className = "state-badge state-badge-off";
+        }
+        if (vkDesc) vkDesc.textContent = "bindings.ini Enabled = 1 · TrueKeys와 동시 활성화되어 충돌합니다!";
+        if (vkSyncBtn) vkSyncBtn.style.display = "inline-flex";
+      } else if (vkEnabled === false) {
+        if (vkTile) vkTile.dataset.state = "active"; // 초록 (안전하게 비활성화됨)
+        if (vkPill) {
+          vkPill.textContent = "비활성화됨 (안전)";
+          vkPill.className = "state-badge state-badge-ok";
+        }
+        if (vkDesc) vkDesc.textContent = "bindings.ini Enabled = 0 · TrueKeys와 충돌 없이 정상 연동됨";
+        if (vkSyncBtn) vkSyncBtn.style.display = "none";
+      } else {
+        if (vkTile) vkTile.dataset.state = vkEnabled === true ? "active" : "uninstalled";
+        if (vkPill) {
+          vkPill.textContent = vkEnabled === true ? "활성 (Enabled = 1)" : "파일 미생성";
+          vkPill.className = `state-badge ${vkEnabled === true ? "state-badge-ok" : "state-badge-muted"}`;
+        }
+        if (vkDesc) {
+          vkDesc.textContent =
+            vkEnabled === true
+              ? "현재 TrueKeys가 꺼져 있어 VODKA 내장 키마가 동작 중이에요."
+              : "bindings.ini가 아직 생성되지 않았어요.";
+        }
+        if (vkSyncBtn) vkSyncBtn.style.display = "none";
+      }
+
+      // 3) 프리셋 배지 & 버튼 강조
+      const presetBadge = byId("tk-preset-badge");
+      const btnDef = byId("btn-tk-apply-default");
+      const btnGall = byId("btn-tk-apply-gall");
+      if (presetBadge) {
+        presetBadge.textContent =
+          payload.active_preset === "default"
+            ? "현재: TrueKeys (기본)"
+            : payload.active_preset === "gall"
+              ? "현재: TrueKeys (갤산)"
+              : "현재: 사용자 커스텀";
+        presetBadge.className = "state-badge state-badge-ok";
+      }
+      btnDef?.classList.toggle("btn-primary", payload.active_preset === "default");
+      btnDef?.classList.toggle("btn-soft", payload.active_preset !== "default");
+      btnGall?.classList.toggle("btn-primary", payload.active_preset === "gall");
+      btnGall?.classList.toggle("btn-soft", payload.active_preset !== "gall");
+
+      // 4) 비주얼 옵션 + 바인딩 + 원본 에디터
+      renderTkVisualOptions(payload, dir);
+      renderTkVisualBindings(payload, dir);
       if (editor) editor.value = payload.raw_text;
     } catch (e) {
       if (statusEl) statusEl.textContent = `조회 오류: ${e}`;
     }
   };
+
+  byId("btn-tk-refresh")?.addEventListener("click", () => void refreshTrueKeys());
+  byId("tk-bind-search")?.addEventListener("input", () => {
+    const dir = ctx.getVodkaDir();
+    if (lastTkPayload && dir) renderTkVisualBindings(lastTkPayload, dir);
+  });
+  byId("btn-tk-expand-all")?.addEventListener("click", () => {
+    document.querySelectorAll<HTMLDetailsElement>("#tk-visual-bindings details.hk-accordion").forEach((d) => {
+      d.open = true;
+    });
+  });
+  byId("btn-tk-collapse-all")?.addEventListener("click", () => {
+    document.querySelectorAll<HTMLDetailsElement>("#tk-visual-bindings details.hk-accordion").forEach((d) => {
+      d.open = false;
+    });
+  });
+
+  byId("btn-tk-sync-vodka")?.addEventListener("click", async () => {
+    const dir = requireVodkaDir();
+    if (!dir) return;
+    try {
+      const msg = await invoke<string>("toggle_truekeys", {
+        vodkaDir: dir,
+        dataDir: ctx.getDataDir(),
+        enable: true,
+      });
+      ctx.toast(msg);
+      await refreshTrueKeys();
+      await renderConflicts();
+    } catch (e) {
+      ctx.toast(`내장 키마 비활성화 실패: ${e}`, true);
+    }
+  });
 
   byId("btn-tk-toggle")?.addEventListener("click", async () => {
     const dir = requireVodkaDir();
@@ -729,9 +1073,25 @@ export function setupSlvkOverhaul(ctx: SlvkOverhaulCtx) {
       });
       ctx.toast(msg);
       await refreshTrueKeys();
+      await refreshBuiltins();
       await renderConflicts();
     } catch (e) {
       ctx.toast(`TrueKeys 전환 실패: ${e}`, true);
+    }
+  });
+
+  byId("btn-tk-apply-default")?.addEventListener("click", async () => {
+    const dir = requireVodkaDir();
+    if (!dir) return;
+    try {
+      const msg = await invoke<string>("apply_truekeys_default_preset", {
+        vodkaDir: dir,
+        dataDir: ctx.getDataDir(),
+      });
+      ctx.toast(msg);
+      await refreshTrueKeys();
+    } catch (e) {
+      ctx.toast(`기본 프리셋 적용 실패: ${e}`, true);
     }
   });
 
@@ -888,16 +1248,15 @@ export function setupSlvkOverhaul(ctx: SlvkOverhaulCtx) {
                     type="text"
                     class="hk-key-input"
                     data-hk-row="${escHtml(rowKey)}"
+                    data-mod-id="${escHtml(e.mod_id)}"
+                    data-key-id="${escHtml(e.key_id)}"
+                    data-section="${escHtml(e.section)}"
                     value="${escHtml(e.key_name)}"
                     placeholder="키 누르기"
                     ${e.editable ? "" : "disabled"}
-                    title="클릭 후 원하는 키를 누르세요 (Esc: 해제)"
+                    title="클릭 후 원하는 키를 누르면 즉시 저장됩니다 (Esc: 해제)"
                   />
-                  ${
-                    e.editable
-                      ? `<button type="button" class="btn btn-primary btn-xs" data-hk-save="${escHtml(rowKey)}" data-mod-id="${escHtml(e.mod_id)}" data-key-id="${escHtml(e.key_id)}" data-section="${escHtml(e.section)}">저장</button>`
-                      : `<span class="state-badge state-badge-muted">고정</span>`
-                  }
+                  ${e.editable ? `<span class="hk-auto-tag">자동저장</span>` : `<span class="state-badge state-badge-muted">고정</span>`}
                 </div>
               </div>
             `;
@@ -924,42 +1283,39 @@ export function setupSlvkOverhaul(ctx: SlvkOverhaulCtx) {
 
       listEl.innerHTML = htmlParts.join("");
 
-      // Interactive keyboard capture on key inputs
+      // Interactive keyboard capture + instant realtime auto-save (no Save button needed)
       listEl.querySelectorAll<HTMLInputElement>("input.hk-key-input:not(:disabled)").forEach((inp) => {
-        inp.addEventListener("focus", () => inp.select());
-        inp.addEventListener("keydown", (ev) => {
-          const captured = keyEventToLabel(ev);
-          if (!captured) return;
-          ev.preventDefault();
-          inp.value = captured;
-        });
-      });
-
-      listEl.querySelectorAll<HTMLButtonElement>("button[data-hk-save]").forEach((btn) => {
-        btn.addEventListener("click", async () => {
-          const rowKey = btn.dataset.hkSave;
-          const modId = btn.dataset.modId;
-          const keyId = btn.dataset.keyId || null;
-          const section = btn.dataset.section || null;
-          if (!rowKey || !modId) return;
-          const inp = listEl.querySelector<HTMLInputElement>(`input[data-hk-row="${CSS.escape(rowKey)}"]`);
-          const keyName = inp?.value.trim() ?? "";
-          btn.disabled = true;
+        const saveRealtime = async (val: string) => {
+          const modId = inp.dataset.modId;
+          const keyId = inp.dataset.keyId || null;
+          const section = inp.dataset.section || null;
+          if (!modId || !val.trim()) return;
           try {
             const msg = await invoke<string>("save_mod_hotkey", {
               vodkaDir: dir,
               modId,
               keyId,
               section,
-              keyName,
+              keyName: val.trim(),
             });
+            inp.classList.add("hk-saved-flash");
             ctx.toast(msg);
             await refreshModHotkeys();
           } catch (e) {
             ctx.toast(`단축키 저장 실패: ${e}`, true);
-          } finally {
-            btn.disabled = false;
           }
+        };
+
+        inp.addEventListener("focus", () => inp.select());
+        inp.addEventListener("keydown", (ev) => {
+          const captured = keyEventToLabel(ev);
+          if (!captured) return;
+          ev.preventDefault();
+          inp.value = captured;
+          void saveRealtime(captured);
+        });
+        inp.addEventListener("change", () => {
+          void saveRealtime(inp.value);
         });
       });
     } catch (e) {
