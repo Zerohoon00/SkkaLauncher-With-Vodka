@@ -550,7 +550,14 @@ fn install_kerosene_from_zip(
 ) -> Result<String> {
     let moved = quarantine_duplicate_hook_copies(vodka_dir)?;
     let mods_dir = vodka_dir.join("mods");
+    let kero_dir = mods_dir.join("Kerosene");
+    let kero_locales = kero_dir.join("locales");
     fs::create_dir_all(&mods_dir)?;
+
+    // Preserve user's Korean locale (ko-KR.ini / ko-KR.json) and settings.ini across updates
+    let saved_ko_ini = fs::read(kero_locales.join("ko-KR.ini")).ok();
+    let saved_ko_json = fs::read(kero_locales.join("ko-KR.json")).ok();
+    let saved_settings = fs::read(kero_dir.join("settings.ini")).ok();
 
     let file = fs::File::open(zip_path)?;
     let mut archive = ZipArchive::new(file)?;
@@ -590,6 +597,18 @@ fn install_kerosene_from_zip(
     }
 
     let _ = fs::remove_file(mods_dir.join("Kerosene.asi.disabled"));
+    if let Some(bytes) = saved_ko_ini {
+        let _ = fs::create_dir_all(&kero_locales);
+        let _ = fs::write(kero_locales.join("ko-KR.ini"), bytes);
+    }
+    if let Some(bytes) = saved_ko_json {
+        let _ = fs::create_dir_all(&kero_locales);
+        let _ = fs::write(kero_locales.join("ko-KR.json"), bytes);
+    }
+    if let Some(bytes) = saved_settings {
+        let _ = fs::create_dir_all(&kero_dir);
+        let _ = fs::write(kero_dir.join("settings.ini"), bytes);
+    }
     let ver = version_hint.unwrap_or("latest");
     let _ = record_mod_install(
         vodka_dir,
@@ -784,8 +803,8 @@ fn install_menyoo_from_zip(
     zip_path: &Path,
     version_hint: Option<&str>,
 ) -> Result<String> {
-    // Preserve existing ko-KR.json and menyooConfig.ini
-    let ko_path = vodka_dir.join("menyooStuff").join("Language").join("ko-KR.json");
+    // Preserve existing languages/ko-KR.json and menyooConfig.ini
+    let ko_path = vodka_dir.join("menyooStuff").join("languages").join("ko-KR.json");
     let saved_ko = fs::read(&ko_path).ok();
     let cfg_path = vodka_dir.join("menyooStuff").join("menyooConfig.ini");
     let saved_cfg = fs::read(&cfg_path).ok();
@@ -1113,6 +1132,104 @@ pub fn remove_builtin_mod(vodka_dir: &Path, data_dir: Option<&Path>, id: &str) -
     reg.mods.remove(id);
     let _ = crate::mod_registry::save_registry(vodka_dir, &reg);
     Ok(msg)
+}
+
+/// Set `language = ko-KR` in a flat or sectioned INI file.
+fn set_ini_language_ko(path: &Path, space_around_eq: bool) -> Result<()> {
+    let existing = fs::read_to_string(path).unwrap_or_default();
+    let newline = if existing.contains("\r\n") { "\r\n" } else { "\n" };
+    let mut lines: Vec<String> = existing.lines().map(|l| l.to_string()).collect();
+    let assign = if space_around_eq {
+        "language = ko-KR"
+    } else {
+        "language=ko-KR"
+    };
+    let mut replaced = false;
+    for line in &mut lines {
+        let t = line.trim();
+        if !t.starts_with([';', '#']) {
+            if let Some((k, _)) = t.split_once('=') {
+                if k.trim().eq_ignore_ascii_case("language") {
+                    *line = assign.to_string();
+                    replaced = true;
+                    break;
+                }
+            }
+        }
+    }
+    if !replaced {
+        lines.push(assign.to_string());
+    }
+    if let Some(p) = path.parent() {
+        fs::create_dir_all(p)?;
+    }
+    fs::write(path, lines.join(newline) + newline)?;
+    Ok(())
+}
+
+/// Install or update Korean translation JSON/INI pack for Menyoo DX12 or Kerosene,
+/// and automatically activate `ko-KR` in the mod's config file.
+pub fn install_mod_korean_pack(vodka_dir: &Path, mod_id: &str, file_path: &Path) -> Result<String> {
+    if !file_path.is_file() {
+        bail!("선택한 번역 파일이 존재하지 않습니다: {}", file_path.display());
+    }
+    let raw = fs::read_to_string(file_path)
+        .with_context(|| format!("번역 파일 읽기 실패: {}", file_path.display()))?;
+    let clean_raw = raw.trim_start_matches('\u{feff}');
+    let ext = file_path
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+
+    match mod_id {
+        "menyoo" => {
+            // Validate JSON
+            let _: serde_json::Value = serde_json::from_str(clean_raw)
+                .context("유효한 JSON 형식이 아닙니다. Menyoo 한글팩 .json 파일을 선택해 주세요.")?;
+            let lang_dir = vodka_dir.join("menyooStuff").join("languages");
+            fs::create_dir_all(&lang_dir)?;
+            let dst = lang_dir.join("ko-KR.json");
+            if dst.is_file() {
+                let _ = fs::copy(&dst, lang_dir.join("ko-KR.json.skka.bak"));
+            }
+            fs::write(&dst, clean_raw)?;
+            let cfg = vodka_dir.join("menyooStuff").join("menyooConfig.ini");
+            let _ = set_ini_language_ko(&cfg, true);
+            Ok("Menyoo DX12 한글 JSON(ko-KR.json) 적용 및 한국어 설정 완료! (업데이트 시 자동 보존)".into())
+        }
+        "kerosene" => {
+            let locales_dir = vodka_dir.join("mods").join("Kerosene").join("locales");
+            fs::create_dir_all(&locales_dir)?;
+            let dst_ini = locales_dir.join("ko-KR.ini");
+            if dst_ini.is_file() {
+                let _ = fs::copy(&dst_ini, locales_dir.join("ko-KR.ini.skka.bak"));
+            }
+            if ext == "json" || clean_raw.trim_start().starts_with('{') {
+                let val: serde_json::Value = serde_json::from_str(clean_raw)
+                    .context("유효한 JSON 형식이 아닙니다.")?;
+                let Some(obj) = val.as_object() else {
+                    bail!("Kerosene JSON 번역 파일은 최상위가 key-value 객체여야 합니다.");
+                };
+                let mut ini_lines = Vec::with_capacity(obj.len() + 2);
+                ini_lines.push("# Kerosene Korean locale (converted from JSON by SLVK)".to_string());
+                for (k, v) in obj {
+                    if let Some(s) = v.as_str() {
+                        let single = s.replace('\r', "").replace('\n', "\\n");
+                        ini_lines.push(format!("{k}={single}"));
+                    }
+                }
+                fs::write(&dst_ini, ini_lines.join("\n") + "\n")?;
+                fs::write(locales_dir.join("ko-KR.json"), clean_raw)?;
+            } else {
+                fs::write(&dst_ini, clean_raw)?;
+            }
+            let cfg = vodka_dir.join("mods").join("Kerosene").join("settings.ini");
+            let _ = set_ini_language_ko(&cfg, false);
+            Ok("Kerosene 한글팩(ko-KR.ini) 적용 및 language=ko-KR 설정 완료! (업데이트 시 자동 보존)".into())
+        }
+        other => bail!("한글팩 업데이트를 지원하지 않는 모드입니다: {other}"),
+    }
 }
 
 fn install_lucia_from_zip(

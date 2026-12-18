@@ -2794,6 +2794,20 @@ fn remove_builtin_mod(
 }
 
 #[tauri::command]
+fn install_mod_korean_pack(
+    vodka_dir: String,
+    mod_id: String,
+    file_path: String,
+) -> Result<String, String> {
+    mod_updater::install_mod_korean_pack(
+        Path::new(vodka_dir.trim()),
+        &mod_id,
+        Path::new(file_path.trim()),
+    )
+    .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 fn launch_lucia_installer(vodka_dir: String) -> Result<String, String> {
     mod_updater::launch_lucia_installer(Path::new(vodka_dir.trim())).map_err(|e| e.to_string())
 }
@@ -3140,6 +3154,7 @@ fn main() {
             toggle_kerosene,
             toggle_evail_speedometer,
             remove_builtin_mod,
+            install_mod_korean_pack,
             launch_lucia_installer,
             get_vice_kor_sub_status,
             ensure_vise_online,

@@ -295,6 +295,36 @@ export function setupSlvkOverhaul(ctx: SlvkOverhaulCtx) {
     void handleOptiDirectZipInstall(byId<HTMLButtonElement>("btn-inst-opti"));
   });
 
+  // Menyoo / Kerosene 한글 JSON 파일 직접 업데이트
+  const handleKoreanJsonPick = async (modId: "menyoo" | "kerosene") => {
+    const dir = requireVodkaDir();
+    if (!dir) return;
+    const picked = await open({
+      multiple: false,
+      filters:
+        modId === "menyoo"
+          ? [{ name: "Menyoo 한글 JSON", extensions: ["json"] }]
+          : [{ name: "Kerosene 한글팩 (JSON / INI)", extensions: ["json", "ini"] }],
+    });
+    if (!picked || Array.isArray(picked)) return;
+    try {
+      const msg = await invoke<string>("install_mod_korean_pack", {
+        vodkaDir: dir,
+        modId,
+        filePath: picked,
+      });
+      ctx.toast(msg);
+      await ctx.refreshAll?.();
+      await refreshBuiltins();
+    } catch (e) {
+      ctx.toast(`한글팩 적용 실패: ${e}`, true);
+    }
+  };
+
+  byId("btn-menyoo-ko-json")?.addEventListener("click", () => {
+    void handleKoreanJsonPick("menyoo");
+  });
+
   // Menyoo / MFG 원격 업데이트 버튼 (통합 관리 행)
   document.querySelectorAll<HTMLButtonElement>("button[data-slvk-core-upd]").forEach((btn) => {
     btn.addEventListener("click", async () => {
@@ -387,8 +417,11 @@ export function setupSlvkOverhaul(ctx: SlvkOverhaulCtx) {
             : "";
 
           let extraBtns = "";
-          if (m.id === "kerosene" && m.installed) {
-            extraBtns += `<button type="button" class="btn btn-sm ${m.enabled ? "btn-state-off" : "btn-state-on"}" data-slvk-act="toggle-kerosene" data-enable="${m.enabled ? "0" : "1"}">${m.enabled ? "끄기" : "켜기"}</button>`;
+          if (m.id === "kerosene") {
+            if (m.installed) {
+              extraBtns += `<button type="button" class="btn btn-sm ${m.enabled ? "btn-state-off" : "btn-state-on"}" data-slvk-act="toggle-kerosene" data-enable="${m.enabled ? "0" : "1"}">${m.enabled ? "끄기" : "켜기"}</button>`;
+            }
+            extraBtns += `<button type="button" class="btn btn-soft btn-sm" data-slvk-act="ko-json-kerosene" title="JSON 또는 INI 파일로 Kerosene 한글화">한글 JSON</button>`;
           } else if (m.id === "truekeys" && m.installed) {
             extraBtns += `<button type="button" class="btn btn-sm ${m.enabled ? "btn-state-off" : "btn-state-on"}" data-slvk-act="toggle-tk" data-enable="${m.enabled ? "0" : "1"}">${m.enabled ? "끄기" : "켜기"}</button>`;
           } else if (m.id === "vice_kor_sub") {
@@ -452,6 +485,10 @@ export function setupSlvkOverhaul(ctx: SlvkOverhaulCtx) {
           }
           if (act === "pick-zip") {
             byId("btn-slvk-pick-zip")?.click();
+            return;
+          }
+          if (act === "ko-json-kerosene") {
+            void handleKoreanJsonPick("kerosene");
             return;
           }
           btn.disabled = true;

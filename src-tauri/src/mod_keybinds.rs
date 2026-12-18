@@ -627,11 +627,15 @@ pub fn get_all_mod_hotkeys(vodka_dir: &Path) -> Vec<ModHotkeyEntry> {
     if kero_installed {
         let specs: &[(&str, &str, &str, &str, &str)] = &[
             ("menu_key", "Hotkeys", "메뉴 열기", "Kerosene 메인 메뉴를 열거나 닫습니다. (기본 F4)", "F4"),
-            ("clean_recording_key", "Hotkeys", "클린 녹화 모드", "HUD·메뉴를 숨겨 깔끔하게 녹화합니다. (기본 F8)", "F8"),
-            ("ghost_observer_key", "Hotkeys", "고스트 옵저버", "자유 카메라 관찰 모드를 토글합니다. (기본 Home)", "Home"),
-            ("noclip_key", "Hotkeys", "노클립 이동", "자유 비행/벽 통과 이동을 토글합니다. (기본 F11)", "F11"),
-            ("first_person_key", "Hotkeys", "1인칭 전환", "Kerosene 1인칭 시점을 전환합니다. (기본 F12)", "F12"),
-            ("spooner_key", "Hotkeys", "스푸너 모드", "오브젝트 스푸너 편집 모드를 켭니다. (기본 End)", "End"),
+            ("clean_key", "Hotkeys", "클린 녹화 모드", "HUD·메뉴를 숨겨 깔끔하게 녹화합니다.", "none"),
+            ("ghost_key", "Hotkeys", "고스트 옵저버", "자유 카메라 관찰 모드를 토글합니다.", "none"),
+            ("noclip_key", "Hotkeys", "노클립 이동", "자유 비행/벽 통과 이동을 토글합니다.", "none"),
+            ("first_person_key", "Hotkeys", "1인칭 전환", "Kerosene 1인칭 시점을 전환합니다.", "none"),
+            ("spooner_key", "Hotkeys", "스푸너 모드", "오브젝트 스푸너 편집 모드를 켭니다.", "none"),
+            ("waypoint_key", "Hotkeys", "웨이포인트 텔레포트", "지도 목적지로 즉시 순간이동합니다.", "none"),
+            ("auto_drive_key", "Hotkeys", "자동 운전", "목적지까지 자동 주행을 켜거나 끕니다.", "none"),
+            ("vehicle_jump_key", "Hotkeys", "차량 점프", "탑승 차량 점프를 실행합니다.", "none"),
+            ("search_key", "Hotkeys", "메뉴 검색", "Kerosene 메뉴 항목을 빠르게 검색합니다.", "none"),
         ];
         let mut known = HashSet::new();
         for &(key_id, sec, action, desc, def_key) in specs {

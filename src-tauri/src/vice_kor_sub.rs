@@ -90,6 +90,12 @@ pub fn get_status(vodka_dir: &Path) -> ViceKorSubStatus {
     let asi = plugins_dir.join("ViceSubNative.asi");
     let asi_dis = plugins_dir.join("ViceSubNative.asi.disabled");
     let vise_core = vodka_dir.join("vise_core.dll");
+    let has_profiles = vodka_dir.join("profiles").join("1.0.2.1.json").is_file()
+        || fs::read_dir(vodka_dir.join("profiles"))
+            .ok()
+            .map(|mut d| d.next().is_some())
+            .unwrap_or(false);
+    let vise_ready = vise_core.is_file() && has_profiles;
 
     let sub_ver = fs::read_to_string(data_dir.join("korean-version.txt"))
         .ok()
@@ -105,10 +111,10 @@ pub fn get_status(vodka_dir: &Path) -> ViceKorSubStatus {
         || vodka_dir.join("VISE-backup-before-korean").is_dir();
 
     ViceKorSubStatus {
-        vise_installed: vise_core.is_file(),
+        vise_installed: vise_ready,
         vise_version: vise_ver,
         sub_installed: asi.is_file() || asi_dis.is_file(),
-        sub_enabled: asi.is_file() && vise_core.is_file(),
+        sub_enabled: asi.is_file() && vise_ready,
         sub_version: sub_ver,
         has_lyrics: data_dir.join("lyrics.tsv").is_file(),
         has_settings: data_dir.join("settings.ini").is_file(),
@@ -119,8 +125,9 @@ pub fn get_status(vodka_dir: &Path) -> ViceKorSubStatus {
 
 /// Download and install latest VISE Runner Bundle (0.7.1+) from GitHub `letilav0/VISE`.
 pub fn ensure_vise_online(vodka_dir: &Path, force_update: bool) -> Result<String> {
-    if !force_update && vodka_dir.join("vise_core.dll").is_file() {
-        return Ok("VISE 런타임이 이미 설치되어 있습니다.".into());
+    let has_profiles = vodka_dir.join("profiles").join("1.0.2.1.json").is_file();
+    if !force_update && vodka_dir.join("vise_core.dll").is_file() && has_profiles {
+        return Ok("VISE 런타임 및 게임 프로파일이 이미 설치되어 있습니다.".into());
     }
     let client = http_client()?;
     let (tag, dl_url) = match client
@@ -215,21 +222,23 @@ pub fn install_vise_from_zip(
         }
         let lower = raw_name.to_ascii_lowercase();
         let dest = if lower.contains("/plugins/") || lower.starts_with("plugins/") {
-            let rel = lower
-                .split_once("plugins/")
-                .map(|(_, r)| r)
-                .unwrap_or(fname);
-            // Keep original casing for subpaths
             let orig_rel = raw_name
                 .split_once("plugins/")
                 .or_else(|| raw_name.split_once("Plugins/"))
                 .map(|(_, r)| r)
                 .unwrap_or(fname);
-            let _ = rel;
             vodka_dir.join("plugins").join(orig_rel)
+        } else if lower.contains("/profiles/") || lower.starts_with("profiles/") {
+            let orig_rel = raw_name
+                .split_once("profiles/")
+                .or_else(|| raw_name.split_once("Profiles/"))
+                .map(|(_, r)| r)
+                .unwrap_or(fname);
+            vodka_dir.join("profiles").join(orig_rel)
         } else if fname.eq_ignore_ascii_case("vise_core.dll")
             || fname.eq_ignore_ascii_case("version.dll")
             || fname.eq_ignore_ascii_case("vise.ini")
+            || fname.eq_ignore_ascii_case("vise-bundle.json")
             || lower.ends_with(".dll")
         {
             vodka_dir.join(fname)
@@ -259,12 +268,14 @@ pub fn install_from_zip(
     auto_install_vise: bool,
 ) -> Result<String> {
     let mut notes = Vec::new();
-    if !vodka_dir.join("vise_core.dll").is_file() {
+    let vise_ready = vodka_dir.join("vise_core.dll").is_file()
+        && vodka_dir.join("profiles").join("1.0.2.1.json").is_file();
+    if !vise_ready {
         if auto_install_vise {
-            let vise_msg = ensure_vise_online(vodka_dir, false)?;
+            let vise_msg = ensure_vise_online(vodka_dir, true)?;
             notes.push(vise_msg);
         } else {
-            notes.push("경고: vise_core.dll이 없어 자막이 표시되지 않을 수 있습니다.".into());
+            notes.push("경고: vise_core.dll 또는 profiles/1.0.2.1.json이 없어 자막이 표시되지 않을 수 있습니다.".into());
         }
     }
 
