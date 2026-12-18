@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::{self, Read};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::Duration;
 use zip::ZipArchive;
 
@@ -129,7 +129,11 @@ pub fn ensure_vise_online(vodka_dir: &Path, force_update: bool) -> Result<String
         .send()
     {
         Ok(resp) if resp.status().is_success() => {
-            let json: serde_json::Value = resp.json().unwrap_or_default();
+            let json: serde_json::Value = resp
+                .text()
+                .ok()
+                .and_then(|t| serde_json::from_str(&t).ok())
+                .unwrap_or_default();
             let tag = json
                 .get("tag_name")
                 .and_then(|v| v.as_str())

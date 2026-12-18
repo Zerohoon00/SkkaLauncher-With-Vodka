@@ -108,7 +108,11 @@ pub fn check_builtin_mod_update(vodka_dir: &Path, id: &str) -> Result<BuiltinUpd
         .send();
 
     let json: serde_json::Value = match resp {
-        Ok(r) if r.status().is_success() => r.json().unwrap_or_default(),
+        Ok(r) if r.status().is_success() => r
+            .text()
+            .ok()
+            .and_then(|t| serde_json::from_str(&t).ok())
+            .unwrap_or_default(),
         _ => {
             // Fallback to /releases?per_page=1 for pre-release repos (e.g. OptiScaler-nightly / alpha)
             let list_url = format!("https://api.github.com/repos/{repo}/releases?per_page=1");
@@ -117,7 +121,11 @@ pub fn check_builtin_mod_update(vodka_dir: &Path, id: &str) -> Result<BuiltinUpd
                 .header("Accept", "application/vnd.github+json")
                 .send()
                 .with_context(|| format!("{repo} 릴리스 조회 실패"))?;
-            let arr: Vec<serde_json::Value> = r2.json().unwrap_or_default();
+            let arr: Vec<serde_json::Value> = r2
+                .text()
+                .ok()
+                .and_then(|t| serde_json::from_str(&t).ok())
+                .unwrap_or_default();
             arr.into_iter().next().unwrap_or_default()
         }
     };
