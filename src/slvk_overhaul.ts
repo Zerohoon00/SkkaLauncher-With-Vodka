@@ -97,7 +97,10 @@ interface TrueKeysConfigPayload {
 interface ModHotkeyEntry {
   mod_id: string;
   mod_name: string;
+  key_id: string;
+  section: string;
   action: string;
+  description: string;
   key_name: string;
   config_path: string;
   editable: boolean;
@@ -330,13 +333,21 @@ export function setupSlvkOverhaul(ctx: SlvkOverhaulCtx) {
     }
   };
 
+  const MOD_ROLE_MAP: Record<string, string> = {
+    kerosene: "스토리 모드 올인원 트레이너 · 스푸너·노클립·클린 녹화·워크샵",
+    truekeys: "네이티브 키보드·마우스 조작 · 갤산 바인딩 지원 (bindings.ini 자동 연동)",
+    vice_kor_sub: "VISE 기반 네이티브 한국어 자막 · 라디오·노래 가사 표시",
+    evail_speedometer: "차량 종류별 속도계 오버레이 (F4 메뉴 · 원본 vodka.exe 안전 백업)",
+    lucia: "캐릭터 외형 전용 패치 설치기 (관리자 권한 · NTFS 심볼릭 링크)",
+  };
+
   const refreshBuiltins = async () => {
     syncCoreUpdateBadges();
     const dir = ctx.getVodkaDir();
     const listEl = byId("slvk-extra-builtin-list");
     if (!listEl) return;
     if (!dir) {
-      listEl.innerHTML = `<li class="component-row ctrl-row"><div class="component-sub">VODKA 폴더를 지정하면 기본 지원 모드 상태를 표시해요.</div></li>`;
+      listEl.innerHTML = `<li class="mod-tile" data-state="uninstalled"><div class="mod-tile-main"><div class="mod-tile-meta">VODKA 폴더를 지정하면 기본 지원 모드 상태를 표시해요.</div></div></li>`;
       return;
     }
     try {
@@ -347,27 +358,30 @@ export function setupSlvkOverhaul(ctx: SlvkOverhaulCtx) {
       listEl.innerHTML = extraMods
         .map((m) => {
           const upd = lastUpdates.get(m.id);
-          const pill = m.installed
-            ? m.enabled
-              ? `<span class="status-pill" data-state="ok">활성</span>`
-              : `<span class="status-pill" data-state="warn">비활성</span>`
-            : `<span class="status-pill">미설치</span>`;
+          const state = !m.installed ? "uninstalled" : m.enabled ? "active" : "disabled";
+          const pill =
+            state === "active"
+              ? `<span class="state-badge state-badge-ok">활성</span>`
+              : state === "disabled"
+                ? `<span class="state-badge state-badge-off">비활성</span>`
+                : `<span class="state-badge state-badge-muted">미설치</span>`;
           const ver = m.version ? `v${escHtml(m.version.replace(/^v/, ""))}` : "";
           const updBadge =
             upd && upd.update_available && upd.latest_version
-              ? `<span class="status-pill" data-state="warn">신규 ${escHtml(upd.latest_version)}</span>`
+              ? `<span class="state-badge state-badge-warn">신규 ${escHtml(upd.latest_version)}</span>`
               : "";
+          const role = MOD_ROLE_MAP[m.id] || m.category;
           const warnHtml = m.warning
-            ? `<div style="color:var(--danger,#f87171); font-size:12px; margin-top:3px;">⚠ ${escHtml(m.warning)}</div>`
+            ? `<div class="mod-tile-warn">⚠ ${escHtml(m.warning)}</div>`
             : "";
 
           let extraBtns = "";
           if (m.id === "kerosene" && m.installed) {
-            extraBtns += `<button type="button" class="btn btn-soft btn-sm" data-slvk-act="toggle-kerosene" data-enable="${m.enabled ? "0" : "1"}">${m.enabled ? "끄기" : "켜기"}</button>`;
+            extraBtns += `<button type="button" class="btn btn-sm ${m.enabled ? "btn-state-off" : "btn-state-on"}" data-slvk-act="toggle-kerosene" data-enable="${m.enabled ? "0" : "1"}">${m.enabled ? "끄기" : "켜기"}</button>`;
           } else if (m.id === "truekeys" && m.installed) {
-            extraBtns += `<button type="button" class="btn btn-soft btn-sm" data-slvk-act="toggle-tk" data-enable="${m.enabled ? "0" : "1"}">${m.enabled ? "끄기" : "켜기"}</button>`;
+            extraBtns += `<button type="button" class="btn btn-sm ${m.enabled ? "btn-state-off" : "btn-state-on"}" data-slvk-act="toggle-tk" data-enable="${m.enabled ? "0" : "1"}">${m.enabled ? "끄기" : "켜기"}</button>`;
           } else if (m.id === "vice_kor_sub") {
-            extraBtns += `<button type="button" class="btn btn-ghost btn-sm" data-slvk-act="goto-korsub">자막 탭</button>`;
+            extraBtns += `<button type="button" class="btn btn-soft btn-sm" data-slvk-act="goto-korsub">자막 설정</button>`;
           } else if (m.id === "evail_speedometer" && m.installed) {
             extraBtns += `<button type="button" class="btn btn-danger-soft btn-sm" data-slvk-act="remove-evail">원본 복원</button>`;
           } else if (m.id === "lucia") {
@@ -378,27 +392,28 @@ export function setupSlvkOverhaul(ctx: SlvkOverhaulCtx) {
           }
 
           const onlineBtn = m.repo
-            ? `<button type="button" class="btn btn-soft btn-sm" data-slvk-act="online-update" data-id="${escHtml(m.id)}">${m.installed ? "원격 업데이트" : "온라인 설치"}</button>`
+            ? `<button type="button" class="btn btn-soft btn-sm" data-slvk-act="online-update" data-id="${escHtml(m.id)}">${m.installed ? "업데이트" : "온라인 설치"}</button>`
             : "";
           const repoBtn = m.repo
             ? `<button type="button" class="btn btn-ghost btn-sm" data-slvk-act="open-repo" data-repo="${escHtml(m.repo)}">저장소</button>`
             : "";
 
           return `
-            <li class="component-row ctrl-row">
-              <div style="min-width:0;">
-                <div class="component-name" style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
-                  <span>${escHtml(m.name)}</span>
+            <li class="mod-tile" data-state="${state}">
+              <div class="mod-tile-main">
+                <div class="mod-tile-head">
+                  <span class="mod-tile-name">${escHtml(m.name)}</span>
                   ${pill}
-                  ${ver ? `<span class="subtext num" style="font-weight:400;">${ver}</span>` : ""}
+                  ${ver ? `<span class="mod-tile-ver num">${ver}</span>` : ""}
                   ${updBadge}
                 </div>
-                <div class="component-sub">${escHtml(m.detail)}</div>
+                <div class="mod-tile-role">${escHtml(role)}</div>
+                <div class="mod-tile-meta">${escHtml(m.detail)}</div>
                 ${warnHtml}
               </div>
-              <div class="inline-actions wrap">
-                ${onlineBtn}
+              <div class="mod-tile-actions">
                 ${extraBtns}
+                ${onlineBtn}
                 ${repoBtn}
               </div>
             </li>
@@ -771,6 +786,50 @@ export function setupSlvkOverhaul(ctx: SlvkOverhaulCtx) {
     }
   });
 
+  const keyEventToLabel = (ev: KeyboardEvent): string | null => {
+    const code = ev.code;
+    const key = ev.key;
+    if (key === "Escape") return "없음";
+    if (/^F([1-9]|1[0-9]|2[0-4])$/.test(key)) return key;
+    if (code.startsWith("Numpad")) {
+      const rest = code.slice(6);
+      if (/^[0-9]$/.test(rest)) return `Num${rest}`;
+      if (rest === "Add") return "NumAdd";
+      if (rest === "Subtract") return "NumSub";
+      if (rest === "Multiply") return "NumMul";
+      if (rest === "Divide") return "NumDiv";
+      if (rest === "Decimal") return "NumDec";
+    }
+    const map: Record<string, string> = {
+      Insert: "Insert",
+      Home: "Home",
+      End: "End",
+      PageUp: "PageUp",
+      PageDown: "PageDown",
+      Delete: "Delete",
+      Backspace: "Backspace",
+      Tab: "Tab",
+      Enter: "Enter",
+      Space: "Space",
+      Pause: "Pause",
+      PrintScreen: "PrintScreen",
+      ArrowUp: "Up",
+      ArrowDown: "Down",
+      ArrowLeft: "Left",
+      ArrowRight: "Right",
+      ControlLeft: "Ctrl",
+      ControlRight: "Ctrl",
+      ShiftLeft: "Shift",
+      ShiftRight: "Shift",
+      AltLeft: "Alt",
+      AltRight: "Alt",
+    };
+    if (map[code]) return map[code];
+    if (map[key]) return map[key];
+    if (key.length === 1 && /[a-zA-Z0-9]/.test(key)) return key.toUpperCase();
+    return null;
+  };
+
   const refreshModHotkeys = async () => {
     const dir = ctx.getVodkaDir();
     const listEl = byId("mod-hotkeys-list");
@@ -785,46 +844,121 @@ export function setupSlvkOverhaul(ctx: SlvkOverhaulCtx) {
         listEl.innerHTML = `<p class="subtext">단축키를 설정할 수 있는 설치된 모드가 없습니다.</p>`;
         return;
       }
-      listEl.innerHTML = entries
-        .map((e) => {
-          const conflictBadge = e.conflict_with.length
-            ? `<span class="status-pill" data-state="warn">충돌: ${escHtml(e.conflict_with.join(", "))}</span>`
-            : "";
-          return `
-            <div class="mod-row" style="display:flex; justify-content:space-between; align-items:center; gap:10px; padding:10px 12px; border-radius:10px; background:var(--surface-2, rgba(255,255,255,0.03));">
-              <div>
-                <div style="display:flex; align-items:center; gap:8px;">
-                  <strong>${escHtml(e.mod_name)}</strong>
-                  <span class="subtext">${escHtml(e.action)}</span>
-                  ${conflictBadge}
+
+      // Group entries by mod_id preserving insertion order
+      const groups = new Map<string, { modName: string; configPath: string; items: ModHotkeyEntry[] }>();
+      for (const e of entries) {
+        let g = groups.get(e.mod_id);
+        if (!g) {
+          g = { modName: e.mod_name, configPath: e.config_path, items: [] };
+          groups.set(e.mod_id, g);
+        }
+        g.items.push(e);
+      }
+
+      const openState = new Set<string>();
+      listEl.querySelectorAll<HTMLDetailsElement>("details.hk-accordion[open]").forEach((d) => {
+        if (d.dataset.modId) openState.add(d.dataset.modId);
+      });
+
+      let groupIdx = 0;
+      const htmlParts: string[] = [];
+      for (const [modId, g] of groups.entries()) {
+        const conflictCount = g.items.filter((i) => i.conflict_with.length > 0).length;
+        const activeCount = g.items.filter((i) => i.key_name && i.key_name !== "없음").length;
+        const shouldOpen = openState.size > 0 ? openState.has(modId) : groupIdx === 0 || conflictCount > 0;
+        groupIdx++;
+
+        const rowsHtml = g.items
+          .map((e, idx) => {
+            const rowKey = `${modId}::${e.key_id}::${idx}`;
+            const hasConflict = e.conflict_with.length > 0;
+            const conflictHtml = hasConflict
+              ? `<div class="hk-conflict-note">⚠ 중복 충돌: ${escHtml(e.conflict_with.join(", "))}</div>`
+              : "";
+            return `
+              <div class="hk-row ${hasConflict ? "hk-row-conflict" : ""}">
+                <div class="hk-row-info">
+                  <div class="hk-row-title">${escHtml(e.action)}</div>
+                  <div class="hk-row-desc">${escHtml(e.description)}</div>
+                  ${conflictHtml}
                 </div>
-                <div class="subtext" style="font-size:11.5px; margin-top:2px;">${escHtml(e.config_path)}</div>
+                <div class="hk-row-ctrl">
+                  <input
+                    type="text"
+                    class="hk-key-input"
+                    data-hk-row="${escHtml(rowKey)}"
+                    value="${escHtml(e.key_name)}"
+                    placeholder="키 누르기"
+                    ${e.editable ? "" : "disabled"}
+                    title="클릭 후 원하는 키를 누르세요 (Esc: 해제)"
+                  />
+                  ${
+                    e.editable
+                      ? `<button type="button" class="btn btn-primary btn-xs" data-hk-save="${escHtml(rowKey)}" data-mod-id="${escHtml(e.mod_id)}" data-key-id="${escHtml(e.key_id)}" data-section="${escHtml(e.section)}">저장</button>`
+                      : `<span class="state-badge state-badge-muted">고정</span>`
+                  }
+                </div>
               </div>
-              <div class="inline-actions">
-                <input type="text" class="input-field" data-hk-input="${escHtml(e.mod_id)}" value="${escHtml(e.key_name)}" ${e.editable ? "" : "disabled"} style="width:96px; text-align:center;" />
-                ${e.editable ? `<button type="button" class="btn btn-primary btn-xs" data-hk-save="${escHtml(e.mod_id)}">저장</button>` : `<span class="subtext">고정</span>`}
+            `;
+          })
+          .join("");
+
+        htmlParts.push(`
+          <details class="hk-accordion" data-mod-id="${escHtml(modId)}" ${shouldOpen ? "open" : ""}>
+            <summary class="hk-accordion-head">
+              <div class="hk-acc-left">
+                <span class="hk-acc-chevron" aria-hidden="true">▸</span>
+                <strong class="hk-acc-title">${escHtml(g.modName)}</strong>
+                <span class="state-badge state-badge-muted num">${activeCount}/${g.items.length}개 설정됨</span>
+                ${conflictCount > 0 ? `<span class="state-badge state-badge-off">충돌 ${conflictCount}건</span>` : ""}
               </div>
+              <span class="hk-acc-path">${escHtml(g.configPath.split(/[\\/]/).slice(-2).join("/"))}</span>
+            </summary>
+            <div class="hk-accordion-body">
+              ${rowsHtml}
             </div>
-          `;
-        })
-        .join("");
+          </details>
+        `);
+      }
+
+      listEl.innerHTML = htmlParts.join("");
+
+      // Interactive keyboard capture on key inputs
+      listEl.querySelectorAll<HTMLInputElement>("input.hk-key-input:not(:disabled)").forEach((inp) => {
+        inp.addEventListener("focus", () => inp.select());
+        inp.addEventListener("keydown", (ev) => {
+          const captured = keyEventToLabel(ev);
+          if (!captured) return;
+          ev.preventDefault();
+          inp.value = captured;
+        });
+      });
 
       listEl.querySelectorAll<HTMLButtonElement>("button[data-hk-save]").forEach((btn) => {
         btn.addEventListener("click", async () => {
-          const modId = btn.dataset.hkSave;
-          if (!modId) return;
-          const inp = listEl.querySelector<HTMLInputElement>(`input[data-hk-input="${modId}"]`);
+          const rowKey = btn.dataset.hkSave;
+          const modId = btn.dataset.modId;
+          const keyId = btn.dataset.keyId || null;
+          const section = btn.dataset.section || null;
+          if (!rowKey || !modId) return;
+          const inp = listEl.querySelector<HTMLInputElement>(`input[data-hk-row="${CSS.escape(rowKey)}"]`);
           const keyName = inp?.value.trim() ?? "";
+          btn.disabled = true;
           try {
             const msg = await invoke<string>("save_mod_hotkey", {
               vodkaDir: dir,
               modId,
+              keyId,
+              section,
               keyName,
             });
             ctx.toast(msg);
             await refreshModHotkeys();
           } catch (e) {
             ctx.toast(`단축키 저장 실패: ${e}`, true);
+          } finally {
+            btn.disabled = false;
           }
         });
       });
@@ -833,6 +967,16 @@ export function setupSlvkOverhaul(ctx: SlvkOverhaulCtx) {
     }
   };
 
+  byId("btn-hk-expand-all")?.addEventListener("click", () => {
+    document.querySelectorAll<HTMLDetailsElement>("#mod-hotkeys-list details.hk-accordion").forEach((d) => {
+      d.open = true;
+    });
+  });
+  byId("btn-hk-collapse-all")?.addEventListener("click", () => {
+    document.querySelectorAll<HTMLDetailsElement>("#mod-hotkeys-list details.hk-accordion").forEach((d) => {
+      d.open = false;
+    });
+  });
   byId("btn-mod-hotkeys-refresh")?.addEventListener("click", () => void refreshModHotkeys());
 
   // Wire KBM subtabs (`data-subtab-group="kbm"`)

@@ -1,8 +1,8 @@
 // src-tauri/src/mod_keybinds.rs
-// TrueKeys (truekeys.ini + Gall binding preset) & unified per-mod hotkey editor + conflict detector
+// TrueKeys (truekeys.ini + Gall binding preset) & full per-mod hotkey editor + conflict detector
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::path::Path;
 
@@ -24,7 +24,10 @@ pub struct TrueKeysConfigPayload {
 pub struct ModHotkeyEntry {
     pub mod_id: String,
     pub mod_name: String,
+    pub key_id: String,
+    pub section: String,
     pub action: String,
+    pub description: String,
     pub key_name: String,
     pub config_path: String,
     pub editable: bool,
@@ -132,28 +135,66 @@ pub fn toggle_truekeys(
     ))
 }
 
-/// Convert Windows Virtual-Key decimal code (used by OptiScaler/ReShade/Menyoo) to human-readable key name.
+/// Convert Windows Virtual-Key decimal/hex code to human-readable key name.
 fn vk_to_name(vk: &str) -> String {
     let trimmed = vk.trim();
-    if let Ok(code) = trimmed.parse::<u32>() {
+    if trimmed.is_empty() || trimmed == "0" || trimmed.eq_ignore_ascii_case("none") {
+        return "없음".into();
+    }
+    let parsed = if let Some(hex) = trimmed
+        .strip_prefix("0x")
+        .or_else(|| trimmed.strip_prefix("0X"))
+    {
+        u32::from_str_radix(hex, 16).ok()
+    } else {
+        trimmed.parse::<u32>().ok()
+    };
+    if let Some(code) = parsed {
         return match code {
-            0x2D => "Insert".into(),
-            0x24 => "Home".into(),
-            0x23 => "End".into(),
+            0 => "없음".into(),
+            0x08 => "Backspace".into(),
+            0x09 => "Tab".into(),
+            0x0D => "Enter".into(),
+            0x10 => "Shift".into(),
+            0x11 => "Ctrl".into(),
+            0x12 => "Alt".into(),
+            0x13 => "Pause".into(),
+            0x14 => "CapsLock".into(),
+            0x1B => "Esc".into(),
+            0x20 => "Space".into(),
             0x21 => "PageUp".into(),
             0x22 => "PageDown".into(),
-            0x70 => "F1".into(),
-            0x71 => "F2".into(),
-            0x72 => "F3".into(),
-            0x73 => "F4".into(),
-            0x74 => "F5".into(),
-            0x75 => "F6".into(),
-            0x76 => "F7".into(),
-            0x77 => "F8".into(),
-            0x78 => "F9".into(),
-            0x79 => "F10".into(),
-            0x7A => "F11".into(),
-            0x7B => "F12".into(),
+            0x23 => "End".into(),
+            0x24 => "Home".into(),
+            0x25 => "Left".into(),
+            0x26 => "Up".into(),
+            0x27 => "Right".into(),
+            0x28 => "Down".into(),
+            0x2C => "PrintScreen".into(),
+            0x2D => "Insert".into(),
+            0x2E => "Delete".into(),
+            0x30..=0x39 => ((code as u8) as char).to_string(),
+            0x41..=0x5A => ((code as u8) as char).to_string(),
+            0x60..=0x69 => format!("Num{}", code - 0x60),
+            0x6A => "NumMul".into(),
+            0x6B => "NumAdd".into(),
+            0x6D => "NumSub".into(),
+            0x6E => "NumDec".into(),
+            0x6F => "NumDiv".into(),
+            0x70..=0x87 => format!("F{}", code - 0x6F),
+            0x90 => "NumLock".into(),
+            0x91 => "ScrollLock".into(),
+            0xBA => ";".into(),
+            0xBB => "=".into(),
+            0xBC => ",".into(),
+            0xBD => "-".into(),
+            0xBE => ".".into(),
+            0xBF => "/".into(),
+            0xC0 => "`".into(),
+            0xDB => "[".into(),
+            0xDC => "\\".into(),
+            0xDD => "]".into(),
+            0xDE => "'".into(),
             _ => format!("VK_{code}"),
         };
     }
@@ -161,24 +202,70 @@ fn vk_to_name(vk: &str) -> String {
 }
 
 fn name_to_vk(name: &str) -> Option<u32> {
-    match name.trim().to_ascii_uppercase().as_str() {
-        "INSERT" | "INS" => Some(0x2D),
-        "HOME" => Some(0x24),
-        "END" => Some(0x23),
+    let up = name.trim().to_ascii_uppercase();
+    if up.is_empty() || up == "NONE" || up == "없음" || up == "0" {
+        return Some(0);
+    }
+    if up.len() == 1 {
+        let ch = up.as_bytes()[0];
+        if ch.is_ascii_alphanumeric() {
+            return Some(ch as u32);
+        }
+    }
+    if let Some(rest) = up.strip_prefix('F') {
+        if let Ok(n) = rest.parse::<u32>() {
+            if (1..=24).contains(&n) {
+                return Some(0x6F + n);
+            }
+        }
+    }
+    if let Some(rest) = up.strip_prefix("NUM").or_else(|| up.strip_prefix("NUMPAD")) {
+        if let Ok(n) = rest.parse::<u32>() {
+            if n <= 9 {
+                return Some(0x60 + n);
+            }
+        }
+    }
+    match up.as_str() {
+        "BACKSPACE" | "BACK" => Some(0x08),
+        "TAB" => Some(0x09),
+        "ENTER" | "RETURN" => Some(0x0D),
+        "SHIFT" | "LSHIFT" | "RSHIFT" => Some(0x10),
+        "CTRL" | "CONTROL" | "LCTRL" | "RCTRL" => Some(0x11),
+        "ALT" | "LALT" | "RALT" => Some(0x12),
+        "PAUSE" => Some(0x13),
+        "CAPSLOCK" => Some(0x14),
+        "ESC" | "ESCAPE" => Some(0x1B),
+        "SPACE" | "SPACEBAR" => Some(0x20),
         "PAGEUP" | "PGUP" => Some(0x21),
         "PAGEDOWN" | "PGDN" => Some(0x22),
-        "F1" => Some(0x70),
-        "F2" => Some(0x71),
-        "F3" => Some(0x72),
-        "F4" => Some(0x73),
-        "F5" => Some(0x74),
-        "F6" => Some(0x75),
-        "F7" => Some(0x76),
-        "F8" => Some(0x77),
-        "F9" => Some(0x78),
-        "F10" => Some(0x79),
-        "F11" => Some(0x7A),
-        "F12" => Some(0x7B),
+        "END" => Some(0x23),
+        "HOME" => Some(0x24),
+        "LEFT" | "ARROWLEFT" => Some(0x25),
+        "UP" | "ARROWUP" => Some(0x26),
+        "RIGHT" | "ARROWRIGHT" => Some(0x27),
+        "DOWN" | "ARROWDOWN" => Some(0x28),
+        "PRINTSCREEN" | "PRTSC" => Some(0x2C),
+        "INSERT" | "INS" => Some(0x2D),
+        "DELETE" | "DEL" => Some(0x2E),
+        "NUMMUL" | "MULTIPLY" => Some(0x6A),
+        "NUMADD" | "ADD" => Some(0x6B),
+        "NUMSUB" | "SUBTRACT" => Some(0x6D),
+        "NUMDEC" | "DECIMAL" => Some(0x6E),
+        "NUMDIV" | "DIVIDE" => Some(0x6F),
+        "NUMLOCK" => Some(0x90),
+        "SCROLLLOCK" => Some(0x91),
+        ";" | "SEMICOLON" => Some(0xBA),
+        "=" | "EQUAL" => Some(0xBB),
+        "," | "COMMA" => Some(0xBC),
+        "-" | "MINUS" => Some(0xBD),
+        "." | "PERIOD" => Some(0xBE),
+        "/" | "SLASH" => Some(0xBF),
+        "`" | "BACKQUOTE" | "TILDE" => Some(0xC0),
+        "[" | "BRACKETLEFT" => Some(0xDB),
+        "\\" | "BACKSLASH" => Some(0xDC),
+        "]" | "BRACKETRIGHT" => Some(0xDD),
+        "'" | "QUOTE" => Some(0xDE),
         other => other
             .strip_prefix("VK_")
             .and_then(|n| n.parse::<u32>().ok())
@@ -205,27 +292,42 @@ fn read_ini_key(path: &Path, key: &str) -> Option<String> {
 fn write_ini_key(path: &Path, section_if_missing: &str, key: &str, new_val: &str) -> Result<()> {
     let existing = fs::read_to_string(path).unwrap_or_default();
     let newline = if existing.contains("\r\n") { "\r\n" } else { "\n" };
-    let mut lines = Vec::new();
+    let mut lines: Vec<String> = existing.lines().map(|l| l.to_string()).collect();
     let mut replaced = false;
-    for line in existing.lines() {
+
+    for line in &mut lines {
         let t = line.trim();
         if !t.starts_with([';', '#']) {
             if let Some((k, _)) = t.split_once('=') {
                 if k.trim().eq_ignore_ascii_case(key) {
-                    lines.push(format!("{}={}", k.trim(), new_val));
+                    *line = format!("{}={}", k.trim(), new_val);
                     replaced = true;
-                    continue;
+                    break;
                 }
             }
         }
-        lines.push(line.to_string());
     }
+
     if !replaced {
-        if !section_if_missing.is_empty() && !existing.contains(&format!("[{section_if_missing}]")) {
-            lines.push(format!("[{section_if_missing}]"));
+        if !section_if_missing.is_empty() {
+            let target_header = format!("[{section_if_missing}]");
+            if let Some(pos) = lines
+                .iter()
+                .position(|l| l.trim().eq_ignore_ascii_case(&target_header))
+            {
+                lines.insert(pos + 1, format!("{key}={new_val}"));
+            } else {
+                if !lines.is_empty() && !lines.last().unwrap().is_empty() {
+                    lines.push(String::new());
+                }
+                lines.push(target_header);
+                lines.push(format!("{key}={new_val}"));
+            }
+        } else {
+            lines.push(format!("{key}={new_val}"));
         }
-        lines.push(format!("{key}={new_val}"));
     }
+
     if let Some(p) = path.parent() {
         fs::create_dir_all(p)?;
     }
@@ -233,82 +335,210 @@ fn write_ini_key(path: &Path, section_if_missing: &str, key: &str, new_val: &str
     Ok(())
 }
 
-/// Collect menu/overlay hotkeys across all installed mods and mark duplicates.
+/// Helper to discover extra `*key*` / `hotkey*` entries already present in an INI file.
+fn collect_extra_ini_keys(
+    path: &Path,
+    known_keys: &HashSet<String>,
+    mod_id: &str,
+    mod_name: &str,
+    reshade_csv: bool,
+    out: &mut Vec<ModHotkeyEntry>,
+) {
+    let Ok(raw) = fs::read_to_string(path) else {
+        return;
+    };
+    let parsed = parse_ini(&raw);
+    for (sec, kvs) in parsed {
+        for (k, v) in kvs {
+            let kl = k.to_ascii_lowercase();
+            if known_keys.contains(&kl) {
+                continue;
+            }
+            let is_hotkey_like = kl.contains("hotkey")
+                || kl.ends_with("key")
+                || kl.starts_with("key")
+                || kl.contains("shortcutkey")
+                || kl.contains("addon_hotkey.");
+            if !is_hotkey_like {
+                continue;
+            }
+            // Skip boolean/non-key flags like "KeyRepeat" or "UseHotkey"
+            if kl.contains("enable") || kl.contains("use") || kl.contains("repeat") || kl.contains("delay") {
+                continue;
+            }
+            let raw_val = if reshade_csv {
+                v.split(',').next().unwrap_or("").trim().to_string()
+            } else {
+                v.clone()
+            };
+            out.push(ModHotkeyEntry {
+                mod_id: mod_id.into(),
+                mod_name: mod_name.into(),
+                key_id: k.clone(),
+                section: sec.clone(),
+                action: k.clone(),
+                description: format!("[{sec}] 사용자/애드온 단축키"),
+                key_name: vk_to_name(&raw_val),
+                config_path: path.to_string_lossy().to_string(),
+                editable: true,
+                conflict_with: Vec::new(),
+            });
+        }
+    }
+}
+
+/// Collect ALL hotkeys across every installed mod and mark duplicate keys.
 pub fn get_all_mod_hotkeys(vodka_dir: &Path) -> Vec<ModHotkeyEntry> {
     let mut entries = Vec::new();
 
-    // 1. Menyoo
+    // 1. Menyoo DX12 (all standard + custom keys in menyooConfig.ini)
     let menyoo_cfg = vodka_dir.join("menyooStuff").join("menyooConfig.ini");
-    if menyoo_cfg.is_file() || vodka_dir.join("mods").join("Menyoo.asi").is_file() {
-        let raw_key = read_ini_key(&menyoo_cfg, "open_key")
-            .or_else(|| read_ini_key(&menyoo_cfg, "OpenKey"))
-            .unwrap_or_else(|| "119".into()); // VK_F8 = 119
-        entries.push(ModHotkeyEntry {
-            mod_id: "menyoo".into(),
-            mod_name: "Menyoo DX12".into(),
-            action: "트레이너 메뉴 열기".into(),
-            key_name: vk_to_name(&raw_key),
-            config_path: menyoo_cfg.to_string_lossy().to_string(),
-            editable: true,
-            conflict_with: Vec::new(),
-        });
+    let menyoo_installed = menyoo_cfg.is_file()
+        || vodka_dir.join("dxgi.dll").is_file()
+        || vodka_dir.join("mods").join("Menyoo.asi").is_file();
+    if menyoo_installed {
+        let specs: &[(&str, &str, &str, &str, &str)] = &[
+            ("open_key", "settings", "트레이너 메뉴 열기", "인게임에서 Menyoo 메인 메뉴를 열거나 닫습니다.", "119"),
+            ("spooner_key", "settings", "오브젝트 스푸너", "맵 오브젝트 배치·편집(Spooner) 모드를 바로 켭니다.", "120"),
+            ("hotkey_teleport_waypoint", "settings", "웨이포인트 텔레포트", "지도에 찍은 목적지로 즉시 순간이동합니다.", "0"),
+            ("hotkey_vehicle_boost", "settings", "차량 부스트", "탑승 중인 차량을 순간 가속합니다.", "0"),
+            ("hotkey_vehicle_stop", "settings", "차량 급정지", "탑승 중인 차량을 즉시 정지시킵니다.", "0"),
+            ("hotkey_noclip", "settings", "노클립 / 프리캠", "벽을 통과해 자유롭게 이동하는 노클립을 토글합니다.", "0"),
+        ];
+        let mut known = HashSet::new();
+        for &(key_id, sec, action, desc, def_vk) in specs {
+            known.insert(key_id.to_ascii_lowercase());
+            let raw = read_ini_key(&menyoo_cfg, key_id).unwrap_or_else(|| def_vk.into());
+            entries.push(ModHotkeyEntry {
+                mod_id: "menyoo".into(),
+                mod_name: "Menyoo DX12".into(),
+                key_id: key_id.into(),
+                section: sec.into(),
+                action: action.into(),
+                description: desc.into(),
+                key_name: vk_to_name(&raw),
+                config_path: menyoo_cfg.to_string_lossy().to_string(),
+                editable: true,
+                conflict_with: Vec::new(),
+            });
+        }
+        collect_extra_ini_keys(&menyoo_cfg, &known, "menyoo", "Menyoo DX12", false, &mut entries);
     }
 
-    // 2. Kerosene
-    let kero_cfg = vodka_dir.join("mods").join("Kerosene").join("config.ini");
-    if vodka_dir.join("mods").join("Kerosene.asi").is_file() || kero_cfg.is_file() {
-        let raw_key = read_ini_key(&kero_cfg, "menu_key")
-            .or_else(|| read_ini_key(&kero_cfg, "MenuKey"))
-            .unwrap_or_else(|| "F8".into());
-        entries.push(ModHotkeyEntry {
-            mod_id: "kerosene".into(),
-            mod_name: "Kerosene".into(),
-            action: "모드 메뉴 열기".into(),
-            key_name: vk_to_name(&raw_key),
-            config_path: kero_cfg.to_string_lossy().to_string(),
-            editable: true,
-            conflict_with: Vec::new(),
-        });
+    // 2. Kerosene (settings.ini / config.ini — all core + addon hotkeys)
+    let kero_settings = vodka_dir.join("mods").join("Kerosene").join("settings.ini");
+    let kero_config = vodka_dir.join("mods").join("Kerosene").join("config.ini");
+    let kero_cfg = if kero_settings.is_file() {
+        kero_settings
+    } else if kero_config.is_file() {
+        kero_config
+    } else {
+        vodka_dir.join("mods").join("Kerosene").join("settings.ini")
+    };
+    let kero_installed = vodka_dir.join("mods").join("Kerosene.asi").is_file()
+        || vodka_dir.join("mods").join("Kerosene.asi.disabled").is_file()
+        || kero_cfg.is_file();
+    if kero_installed {
+        let specs: &[(&str, &str, &str, &str, &str)] = &[
+            ("menu_key", "Hotkeys", "메뉴 열기", "Kerosene 메인 메뉴를 열거나 닫습니다. (기본 F4)", "F4"),
+            ("clean_recording_key", "Hotkeys", "클린 녹화 모드", "HUD·메뉴를 숨겨 깔끔하게 녹화합니다. (기본 F8)", "F8"),
+            ("ghost_observer_key", "Hotkeys", "고스트 옵저버", "자유 카메라 관찰 모드를 토글합니다. (기본 Home)", "Home"),
+            ("noclip_key", "Hotkeys", "노클립 이동", "자유 비행/벽 통과 이동을 토글합니다. (기본 F11)", "F11"),
+            ("first_person_key", "Hotkeys", "1인칭 전환", "Kerosene 1인칭 시점을 전환합니다. (기본 F12)", "F12"),
+            ("spooner_key", "Hotkeys", "스푸너 모드", "오브젝트 스푸너 편집 모드를 켭니다. (기본 End)", "End"),
+        ];
+        let mut known = HashSet::new();
+        for &(key_id, sec, action, desc, def_key) in specs {
+            known.insert(key_id.to_ascii_lowercase());
+            let raw = read_ini_key(&kero_cfg, key_id).unwrap_or_else(|| def_key.into());
+            entries.push(ModHotkeyEntry {
+                mod_id: "kerosene".into(),
+                mod_name: "Kerosene".into(),
+                key_id: key_id.into(),
+                section: sec.into(),
+                action: action.into(),
+                description: desc.into(),
+                key_name: vk_to_name(&raw),
+                config_path: kero_cfg.to_string_lossy().to_string(),
+                editable: true,
+                conflict_with: Vec::new(),
+            });
+        }
+        collect_extra_ini_keys(&kero_cfg, &known, "kerosene", "Kerosene", false, &mut entries);
     }
 
-    // 3. OptiScaler
+    // 3. OptiScaler (all shortcut keys in OptiScaler.ini)
     let opti_cfg = vodka_dir.join("OptiScaler.ini");
-    if opti_cfg.is_file() {
-        let raw_key = read_ini_key(&opti_cfg, "ShortcutKey").unwrap_or_else(|| "45".into()); // Insert=45
-        entries.push(ModHotkeyEntry {
-            mod_id: "optiscaler".into(),
-            mod_name: "OptiScaler".into(),
-            action: "오버레이 메뉴 열기".into(),
-            key_name: vk_to_name(&raw_key),
-            config_path: opti_cfg.to_string_lossy().to_string(),
-            editable: true,
-            conflict_with: Vec::new(),
-        });
+    if opti_cfg.is_file() || vodka_dir.join("d3d12.dll").is_file() {
+        let specs: &[(&str, &str, &str, &str, &str)] = &[
+            ("ShortcutKey", "Menu", "오버레이 메뉴 열기", "OptiScaler 업스케일러·FG 설정 메뉴를 엽니다. (기본 Insert)", "45"),
+            ("FpsShortcutKey", "Menu", "FPS 오버레이 토글", "OptiScaler 내장 FPS/프레임타임 표시를 켜거나 끕니다. (기본 PageUp)", "33"),
+            ("FpsCycleShortcutKey", "Menu", "FPS 표시 모드 전환", "간략/상세/그래프 FPS 표시 스타일을 순환합니다. (기본 PageDown)", "34"),
+            ("ResetKey", "Menu", "설정 초기화 키", "OptiScaler 오버레이 위치·크기를 초기화합니다.", "0"),
+        ];
+        let mut known = HashSet::new();
+        for &(key_id, sec, action, desc, def_vk) in specs {
+            known.insert(key_id.to_ascii_lowercase());
+            let raw = read_ini_key(&opti_cfg, key_id).unwrap_or_else(|| def_vk.into());
+            entries.push(ModHotkeyEntry {
+                mod_id: "optiscaler".into(),
+                mod_name: "OptiScaler".into(),
+                key_id: key_id.into(),
+                section: sec.into(),
+                action: action.into(),
+                description: desc.into(),
+                key_name: vk_to_name(&raw),
+                config_path: opti_cfg.to_string_lossy().to_string(),
+                editable: true,
+                conflict_with: Vec::new(),
+            });
+        }
+        collect_extra_ini_keys(&opti_cfg, &known, "optiscaler", "OptiScaler", false, &mut entries);
     }
 
-    // 4. ReShade
+    // 4. ReShade (all [INPUT] keys in ReShade.ini)
     let reshade_cfg = vodka_dir.join("ReShade.ini");
     if reshade_cfg.is_file() || vodka_dir.join("ReShade64.dll").is_file() {
-        let raw_key = read_ini_key(&reshade_cfg, "KeyOverlay")
-            .and_then(|v| v.split(',').next().map(|s| s.trim().to_string()))
-            .unwrap_or_else(|| "36".into()); // Home=36
-        entries.push(ModHotkeyEntry {
-            mod_id: "reshade".into(),
-            mod_name: "ReShade".into(),
-            action: "오버레이 열기".into(),
-            key_name: vk_to_name(&raw_key),
-            config_path: reshade_cfg.to_string_lossy().to_string(),
-            editable: true,
-            conflict_with: Vec::new(),
-        });
+        let specs: &[(&str, &str, &str, &str, &str)] = &[
+            ("KeyOverlay", "INPUT", "오버레이 열기", "ReShade 셰이더 설정 메뉴를 엽니다. (기본 Home)", "36"),
+            ("KeyEffects", "INPUT", "효과 전체 켜기/끄기", "적용 중인 ReShade 필터를 한 번에 켜거나 끕니다.", "0"),
+            ("KeyScreenshot", "INPUT", "스크린샷 촬영", "ReShade 필터가 적용된 스크린샷을 저장합니다.", "44"),
+            ("KeyReload", "INPUT", "셰이더 다시 불러오기", "수정된 셰이더/프리셋을 즉시 재컴파일합니다.", "0"),
+            ("KeyPerformanceMode", "INPUT", "퍼포먼스 모드 토글", "편집 UI를 잠그고 렌더링 성능을 최적화합니다.", "0"),
+            ("KeyNextPreset", "INPUT", "다음 프리셋", "폴더 내 다음 ReShade 프리셋으로 전환합니다.", "0"),
+            ("KeyPreviousPreset", "INPUT", "이전 프리셋", "폴더 내 이전 ReShade 프리셋으로 전환합니다.", "0"),
+        ];
+        let mut known = HashSet::new();
+        for &(key_id, sec, action, desc, def_vk) in specs {
+            known.insert(key_id.to_ascii_lowercase());
+            let raw = read_ini_key(&reshade_cfg, key_id)
+                .and_then(|v| v.split(',').next().map(|s| s.trim().to_string()))
+                .unwrap_or_else(|| def_vk.into());
+            entries.push(ModHotkeyEntry {
+                mod_id: "reshade".into(),
+                mod_name: "ReShade".into(),
+                key_id: key_id.into(),
+                section: sec.into(),
+                action: action.into(),
+                description: desc.into(),
+                key_name: vk_to_name(&raw),
+                config_path: reshade_cfg.to_string_lossy().to_string(),
+                editable: true,
+                conflict_with: Vec::new(),
+            });
+        }
+        collect_extra_ini_keys(&reshade_cfg, &known, "reshade", "ReShade", true, &mut entries);
     }
 
-    // 5. Evail Speedometer (fixed F4 by default)
+    // 5. Evail Speedometer (fixed F4 menu + controller combo)
     if vodka_dir.join("evail.bin").is_file() {
         entries.push(ModHotkeyEntry {
             mod_id: "evail_speedometer".into(),
             mod_name: "Evail Speedometer".into(),
-            action: "속도계 메뉴 열기".into(),
+            key_id: "menu_key".into(),
+            section: "Builtin".into(),
+            action: "속도계 메뉴 열기 (고정)".into(),
+            description: "차량 탑승 시 속도계 위치·크기 설정 메뉴를 엽니다. (패드: RS + 십자키 아래)".into(),
             key_name: "F4".into(),
             config_path: vodka_dir.join("evail.bin").to_string_lossy().to_string(),
             editable: false,
@@ -316,16 +546,25 @@ pub fn get_all_mod_hotkeys(vodka_dir: &Path) -> Vec<ModHotkeyEntry> {
         });
     }
 
-    // Detect duplicate keys across all entries
-    let snapshot: Vec<(String, String)> = entries
+    // Detect duplicate active keys across DIFFERENT mods (skip "없음" / empty)
+    let snapshot: Vec<(String, String, String)> = entries
         .iter()
-        .map(|e| (e.mod_name.clone(), e.key_name.to_ascii_uppercase()))
+        .map(|e| {
+            (
+                e.mod_id.clone(),
+                format!("{} ({})", e.mod_name, e.action),
+                e.key_name.to_ascii_uppercase(),
+            )
+        })
         .collect();
     for (idx, entry) in entries.iter_mut().enumerate() {
         let my_key = entry.key_name.to_ascii_uppercase();
-        for (j, (other_name, other_key)) in snapshot.iter().enumerate() {
-            if idx != j && !my_key.is_empty() && my_key == *other_key {
-                entry.conflict_with.push(other_name.clone());
+        if my_key.is_empty() || my_key == "없음" || my_key == "NONE" || my_key == "0" {
+            continue;
+        }
+        for (j, (_, other_label, other_key)) in snapshot.iter().enumerate() {
+            if idx != j && my_key == *other_key {
+                entry.conflict_with.push(other_label.clone());
             }
         }
     }
@@ -333,33 +572,64 @@ pub fn get_all_mod_hotkeys(vodka_dir: &Path) -> Vec<ModHotkeyEntry> {
     entries
 }
 
-/// Save an updated hotkey for a specific mod.
-pub fn save_mod_hotkey(vodka_dir: &Path, mod_id: &str, key_name: &str) -> Result<String> {
+/// Save an updated hotkey for any mod + key_id.
+pub fn save_mod_hotkey(
+    vodka_dir: &Path,
+    mod_id: &str,
+    key_id: Option<&str>,
+    section: Option<&str>,
+    key_name: &str,
+) -> Result<String> {
     let clean = key_name.trim();
     if clean.is_empty() {
-        bail!("단축키가 비어 있습니다.");
+        bail!("단축키가 비어 있습니다. 해제하려면 '없음'을 입력하세요.");
     }
     match mod_id {
         "menyoo" => {
-            let vk = name_to_vk(clean).context("지원되는 키 이름(F1~F12, Insert, Home 등)을 입력해 주세요.")?;
+            let vk = name_to_vk(clean)
+                .context("지원되는 키 이름(F1~F12, Insert, Home, A~Z, Num0~9, 없음 등)을 입력해 주세요.")?;
             let path = vodka_dir.join("menyooStuff").join("menyooConfig.ini");
-            write_ini_key(&path, "settings", "open_key", &vk.to_string())?;
+            let k = key_id.filter(|s| !s.is_empty()).unwrap_or("open_key");
+            let sec = section.filter(|s| !s.is_empty()).unwrap_or("settings");
+            write_ini_key(&path, sec, k, &vk.to_string())?;
         }
         "kerosene" => {
-            let path = vodka_dir.join("mods").join("Kerosene").join("config.ini");
-            write_ini_key(&path, "General", "menu_key", clean)?;
+            let settings_p = vodka_dir.join("mods").join("Kerosene").join("settings.ini");
+            let config_p = vodka_dir.join("mods").join("Kerosene").join("config.ini");
+            let path = if settings_p.is_file() {
+                settings_p
+            } else if config_p.is_file() {
+                config_p
+            } else {
+                settings_p
+            };
+            let k = key_id.filter(|s| !s.is_empty()).unwrap_or("menu_key");
+            let sec = section.filter(|s| !s.is_empty()).unwrap_or("Hotkeys");
+            let val = if clean == "없음" || clean.eq_ignore_ascii_case("none") {
+                "None"
+            } else {
+                clean
+            };
+            write_ini_key(&path, sec, k, val)?;
         }
         "optiscaler" => {
-            let vk = name_to_vk(clean).context("지원되는 키 이름(Insert, Home, F1~F12 등)을 입력해 주세요.")?;
+            let vk = name_to_vk(clean)
+                .context("지원되는 키 이름(Insert, Home, PageUp, F1~F12, 없음 등)을 입력해 주세요.")?;
             let path = vodka_dir.join("OptiScaler.ini");
-            write_ini_key(&path, "Menu", "ShortcutKey", &vk.to_string())?;
+            let k = key_id.filter(|s| !s.is_empty()).unwrap_or("ShortcutKey");
+            let sec = section.filter(|s| !s.is_empty()).unwrap_or("Menu");
+            write_ini_key(&path, sec, k, &vk.to_string())?;
         }
         "reshade" => {
-            let vk = name_to_vk(clean).context("지원되는 키 이름(Home, Insert, F1~F12 등)을 입력해 주세요.")?;
+            let vk = name_to_vk(clean)
+                .context("지원되는 키 이름(Home, Insert, F1~F12, PrintScreen, 없음 등)을 입력해 주세요.")?;
             let path = vodka_dir.join("ReShade.ini");
-            write_ini_key(&path, "INPUT", "KeyOverlay", &format!("{vk},0,0,0"))?;
+            let k = key_id.filter(|s| !s.is_empty()).unwrap_or("KeyOverlay");
+            let sec = section.filter(|s| !s.is_empty()).unwrap_or("INPUT");
+            write_ini_key(&path, sec, k, &format!("{vk},0,0,0"))?;
         }
         _ => bail!("이 모드의 단축키는 런처에서 직접 변경할 수 없습니다: {mod_id}"),
     }
-    Ok(format!("{mod_id} 단축키를 {clean}(으)로 변경했습니다."))
+    let key_label = key_id.unwrap_or("단축키");
+    Ok(format!("{mod_id} · {key_label} → {clean} 저장 완료"))
 }

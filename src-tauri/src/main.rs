@@ -2887,9 +2887,21 @@ fn get_all_mod_hotkeys(vodka_dir: String) -> Vec<mod_keybinds::ModHotkeyEntry> {
 }
 
 #[tauri::command]
-fn save_mod_hotkey(vodka_dir: String, mod_id: String, key_name: String) -> Result<String, String> {
-    mod_keybinds::save_mod_hotkey(Path::new(vodka_dir.trim()), &mod_id, &key_name)
-        .map_err(|e| e.to_string())
+fn save_mod_hotkey(
+    vodka_dir: String,
+    mod_id: String,
+    key_id: Option<String>,
+    section: Option<String>,
+    key_name: String,
+) -> Result<String, String> {
+    mod_keybinds::save_mod_hotkey(
+        Path::new(vodka_dir.trim()),
+        &mod_id,
+        key_id.as_deref(),
+        section.as_deref(),
+        &key_name,
+    )
+    .map_err(|e| e.to_string())
 }
 
 fn main() {

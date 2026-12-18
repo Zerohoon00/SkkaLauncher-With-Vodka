@@ -213,55 +213,75 @@ function renderStatus(status: AppStatus): void {
   ($('btn-launch') as HTMLButtonElement).disabled = !status.vodka_exe_exists;
   ($('btn-install-all') as HTMLButtonElement).disabled = !status.vodka_exe_exists;
 
-  setChip(
-    'chip-menyoo',
-    'ver-menyoo',
-    status.menyoo.installed && status.menyoo.enabled,
-    !status.menyoo.installed ? '미설치' : status.menyoo.enabled ? '활성' : '꺼짐',
-    status.menyoo.version || (status.packages.menyoo_ver ? `패키지 ${status.packages.menyoo_ver}` : 'GitHub 자동 다운로드')
-  );
-  const optiReady = status.optiscaler.installed && status.optiscaler.enabled && status.optiscaler.load_asi_plugins;
-  setChip(
-    'chip-opti',
-    'ver-opti',
-    optiReady,
-    !status.optiscaler.installed ? '미설치' : !status.optiscaler.enabled ? '꺼짐' : status.optiscaler.load_asi_plugins ? '활성' : '설정 필요',
-    status.packages.optiscaler_ver || (!status.optiscaler.installed ? 'GitHub 자동 다운로드' : status.optiscaler.enabled ? '활성' : '비활성화됨')
-  );
-  setChip(
-    'chip-mfg',
-    'ver-mfg',
-    status.mfg.installed && status.mfg.enabled,
-    !status.mfg.installed ? '미설치' : status.mfg.enabled ? '활성' : '꺼짐',
-    status.mfg.sha256_prefix ? `#${status.mfg.sha256_prefix}` : (status.packages.mfg_ver ? `패키지 v${status.packages.mfg_ver}` : 'GitHub 자동 다운로드')
-  );
+  const setCoreTileState = (
+    rowId: string,
+    pillId: string,
+    verId: string,
+    installed: boolean,
+    enabled: boolean,
+    pillText: string,
+    verText: string
+  ) => {
+    const row = document.getElementById(rowId);
+    const pill = document.getElementById(pillId);
+    const ver = document.getElementById(verId);
+    const state = !installed ? 'uninstalled' : enabled ? 'active' : 'disabled';
+    if (row) row.dataset.state = state;
+    if (pill) {
+      pill.textContent = pillText;
+      pill.className = `state-badge ${state === 'active' ? 'state-badge-ok' : state === 'disabled' ? 'state-badge-off' : 'state-badge-muted'}`;
+    }
+    if (ver) ver.textContent = verText;
+  };
 
-  const canSingle = status.vodka_exe_exists;
-  ($('btn-inst-menyoo') as HTMLButtonElement).disabled = !canSingle;
-  ($('btn-inst-opti') as HTMLButtonElement).disabled = !canSingle;
-  ($('btn-inst-mfg') as HTMLButtonElement).disabled = !canSingle;
-  $('btn-inst-menyoo').textContent = status.menyoo.installed ? '재설치' : '개별 설치';
-  $('btn-inst-opti').textContent = 'ZIP·7z 설치';
-  $('btn-inst-mfg').textContent = status.mfg.installed ? '재설치' : '개별 설치';
+  setCoreTileState(
+    'row-mod-menyoo',
+    'pill-menyoo',
+    'ver-menyoo',
+    status.menyoo.installed,
+    status.menyoo.enabled,
+    !status.menyoo.installed ? '미설치' : status.menyoo.enabled ? '활성' : '비활성',
+    status.menyoo.version || ''
+  );
+  setCoreTileState(
+    'row-mod-opti',
+    'pill-opti',
+    'ver-opti',
+    status.optiscaler.installed,
+    status.optiscaler.enabled,
+    !status.optiscaler.installed ? '미설치' : !status.optiscaler.enabled ? '비활성' : status.optiscaler.load_asi_plugins ? '활성' : 'ASI 필요',
+    status.packages.optiscaler_ver || ''
+  );
+  setCoreTileState(
+    'row-mod-mfg',
+    'pill-mfg',
+    'ver-mfg',
+    status.mfg.installed,
+    status.mfg.enabled,
+    !status.mfg.installed ? '미설치' : status.mfg.enabled ? '활성' : '비활성',
+    status.mfg.sha256_prefix ? `#${status.mfg.sha256_prefix}` : ''
+  );
 
   const mToggle = $('btn-toggle-menyoo') as HTMLButtonElement;
   mToggle.disabled = !status.menyoo.installed;
   mToggle.textContent = status.menyoo.enabled ? '끄기' : '켜기';
-  mToggle.classList.toggle('btn-active-on', status.menyoo.enabled);
+  mToggle.classList.toggle('btn-state-off', status.menyoo.installed && status.menyoo.enabled);
+  mToggle.classList.toggle('btn-state-on', status.menyoo.installed && !status.menyoo.enabled);
   const mLang = $('btn-lang-menyoo') as HTMLButtonElement;
   mLang.disabled = !status.menyoo.installed;
   const isKo = (status.menyoo.language || 'ko-KR').toLowerCase() === 'ko-kr';
   mLang.textContent = isKo ? '언어: 한국어' : '언어: 영어';
   $('ctrl-menyoo-sub').textContent = status.menyoo.installed
-    ? `${status.menyoo.enabled ? '활성화됨' : '비활성화됨'} · ${status.menyoo.version || '버전 미확인'} · ${isKo ? '한국어' : 'English'}`
-    : '미설치';
+    ? `${status.menyoo.enabled ? '활성화됨' : '비활성화됨 (dxgi.dll 중지)'} · ${isKo ? '한국어' : 'English'}`
+    : '미설치 · 오른쪽 업데이트 버튼으로 바로 설치할 수 있어요.';
   ($('btn-cfg-menyoo') as HTMLButtonElement).disabled = !status.menyoo.installed;
   ($('btn-rm-menyoo') as HTMLButtonElement).disabled = !status.menyoo.installed;
 
   const oToggle = $('btn-toggle-opti') as HTMLButtonElement;
   oToggle.disabled = !status.optiscaler.installed;
   oToggle.textContent = status.optiscaler.enabled ? '끄기' : '켜기';
-  oToggle.classList.toggle('btn-active-on', status.optiscaler.installed && status.optiscaler.enabled);
+  oToggle.classList.toggle('btn-state-off', status.optiscaler.installed && status.optiscaler.enabled);
+  oToggle.classList.toggle('btn-state-on', status.optiscaler.installed && !status.optiscaler.enabled);
   const oOverlay = $('btn-opti-overlay') as HTMLButtonElement;
   oOverlay.disabled = !status.optiscaler.ini_exists;
   oOverlay.textContent = `오버레이 ${status.optiscaler.overlay_menu ? 'ON' : 'OFF'}`;
@@ -272,37 +292,25 @@ function renderStatus(status: AppStatus): void {
   oAsi.classList.toggle('btn-active-on', status.optiscaler.load_asi_plugins);
   $('ctrl-opti-sub').textContent = status.optiscaler.installed
     ? `${status.optiscaler.enabled ? '활성화됨' : '비활성화됨 (d3d12.dll 중지)'} · 오버레이 ${status.optiscaler.overlay_menu ? '켬' : '끔'} · ASI ${status.optiscaler.load_asi_plugins ? '켬' : '끔'}`
-    : '미설치';
+    : '미설치 · 저장소에서 ZIP/7z를 내려받아 직접 설치해 주세요.';
   ($('btn-cfg-opti') as HTMLButtonElement).disabled = !status.optiscaler.ini_exists;
   ($('btn-rm-opti') as HTMLButtonElement).disabled = !status.optiscaler.installed;
 
   const fToggle = $('btn-toggle-mfg') as HTMLButtonElement;
   fToggle.disabled = !status.mfg.installed;
   fToggle.textContent = status.mfg.enabled ? '끄기' : '켜기';
-  fToggle.classList.toggle('btn-active-on', status.mfg.enabled);
+  fToggle.classList.toggle('btn-state-off', status.mfg.installed && status.mfg.enabled);
+  fToggle.classList.toggle('btn-state-on', status.mfg.installed && !status.mfg.enabled);
   $('ctrl-mfg-sub').textContent = status.mfg.installed
     ? `${status.mfg.enabled ? '활성화됨' : '비활성화됨'}${status.mfg.sha256_prefix ? ` · #${status.mfg.sha256_prefix}` : ''}`
-    : '미설치';
+    : '미설치 · 오른쪽 업데이트 버튼으로 바로 설치할 수 있어요.';
   ($('btn-open-plugins') as HTMLButtonElement).disabled = !status.vodka_exe_exists;
   ($('btn-rm-mfg') as HTMLButtonElement).disabled = !status.mfg.installed;
 
-  const allInstalled = status.menyoo.installed && status.menyoo.enabled && optiReady && status.mfg.installed && status.mfg.enabled;
-  if (!status.vodka_exe_exists) {
-    $('install-headline').textContent = '먼저 경로 설정에서 VODKA 폴더를 지정해 주세요';
-    $('install-sub').textContent = 'VODKA가 아직 없다면 경로 설정 탭에서 ZIP 파일로 바로 설치할 수 있어요.';
-    $('btn-install-all').textContent = 'VODKA 폴더를 먼저 선택해요';
-  } else if (allInstalled) {
-    $('install-headline').textContent = '모든 구성요소가 준비되어 있어요';
-    $('install-sub').textContent = '활성화된 Menyoo DX12와 MFG Unlocker는 모드 관리 탭에서 함께 관리할 수 있어요.';
-    $('btn-install-all').textContent = '한 번에 다시 설치하기';
-  } else if (!status.packages.found) {
-    $('install-headline').textContent = '온라인 자동 다운로드로 바로 설치할 수 있어요';
-    $('install-sub').textContent = '로컬 packages 폴더가 없어도 GitHub 공식 릴리스(Menyoo DX12 · OptiScaler · MFG Unlocker)를 자동으로 내려받아 설치해요.';
-    $('btn-install-all').textContent = '원클릭 온라인 자동 설치하기';
-  } else {
-    $('install-headline').textContent = '필수 구성요소를 한 번에 설치할 수 있어요';
-    $('install-sub').textContent = 'Menyoo DX12, OptiScaler 최신 버전, MFG Unlocker를 안전하게 배치해요.';
-    $('btn-install-all').textContent = '원클릭으로 한 번에 설치하기';
+  const installAllBtn = document.getElementById('btn-install-all') as HTMLButtonElement | null;
+  if (installAllBtn) {
+    installAllBtn.disabled = !status.vodka_exe_exists;
+    installAllBtn.textContent = !status.vodka_exe_exists ? 'VODKA 폴더 필요' : '코어 일괄 설치';
   }
 
   $('save-path-text').textContent = getActiveSaveDir() || '세이브 경로를 찾지 못했어요';
@@ -1158,9 +1166,8 @@ function init(): void {
       btn.disabled = false;
     }
   });
-  $('btn-inst-menyoo').addEventListener('click', () => void handleInstallSingle('menyoo', $('btn-inst-menyoo') as HTMLButtonElement));
-  // btn-inst-opti is handled by slvk_overhaul.ts (ZIP/7z direct install)
-  $('btn-inst-mfg').addEventListener('click', () => void handleInstallSingle('mfg', $('btn-inst-mfg') as HTMLButtonElement));
+  document.getElementById('btn-inst-menyoo')?.addEventListener('click', () => void handleInstallSingle('menyoo', $('btn-inst-menyoo') as HTMLButtonElement));
+  document.getElementById('btn-inst-mfg')?.addEventListener('click', () => void handleInstallSingle('mfg', $('btn-inst-mfg') as HTMLButtonElement));
   document.getElementById('btn-ko-menyoo')?.addEventListener('click', () => {
     $('ko-sheet').classList.remove('hidden');
   });
