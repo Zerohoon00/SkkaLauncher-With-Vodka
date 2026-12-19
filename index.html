@@ -673,7 +673,7 @@
             <div class="subtab-bar" data-subtab-group="mods" role="tablist" aria-label="모드 및 런타임 분류">
               <button type="button" class="subtab-btn active" data-subtab="core" role="tab" aria-selected="true">편하게 모드 설치</button>
               <button type="button" class="subtab-btn" data-subtab="kor-sub" role="tab" aria-selected="false">한국어 자막</button>
-              <button type="button" class="subtab-btn" data-subtab="lucia" role="tab" aria-selected="false">회춘모드 (Lucia)</button>
+              <button type="button" class="subtab-btn" data-subtab="lucia" role="tab" aria-selected="false">외형모드 (Whitehorse)</button>
               <button type="button" class="subtab-btn" data-subtab="manage" role="tab" aria-selected="false">모드 관리</button>
               <button type="button" class="subtab-btn" data-subtab="runtimes" role="tab" aria-selected="false">런타임 DLL</button>
             </div>
@@ -842,17 +842,17 @@
               </article>
             </div>
 
-            <!-- 서브패널 3: Lucia 회춘모드 내장 스튜디오 (외부 설치기 불필요) -->
+            <!-- 서브패널 3: 루시아 외형모드 — Whitehorse v1.0.19 내장 스튜디오 -->
             <div class="subpanel" data-subtab-group="mods" data-subtab="lucia" hidden>
               <article id="lucia-studio-card" class="card slvk-mods-hub">
                 <div class="slvk-hub-header">
                   <div>
-                    <h2 class="slvk-hub-title">Lucia 회춘모드 (v0.9 R30.8 런처 내장)</h2>
-                    <p class="slvk-hub-desc">별도 설치 프로그램 없이 미리보기를 비교하고 원하는 얼굴형·피부 조합을 원클릭으로 설치·적용·원본 복구해요.</p>
+                    <h2 class="slvk-hub-title">루시아 외형모드 — Whitehorse (v1.0.19 런처 내장)</h2>
+                    <p class="slvk-hub-desc">루시아 얼굴 · 전신 피부 · 눈동자 통합 외형 패치(Whitehorse v1.0.19)를 런처에서 원클릭으로 설치·적용하거나 전용 설치기를 실행해요.</p>
                   </div>
                   <div class="slvk-hub-actions">
                     <button type="button" id="btn-lucia-refresh" class="btn btn-ghost btn-sm">새로고침</button>
-                    <button type="button" id="btn-lucia-open-external" class="btn btn-ghost btn-sm">외부 설치기</button>
+                    <button type="button" id="btn-lucia-open-external" class="btn btn-ghost btn-sm">Whitehorse 1.0.19.exe 실행</button>
                     <button type="button" id="btn-lucia-replace-zip" class="btn btn-soft btn-sm">ZIP·7z 교체</button>
                   </div>
                 </div>
@@ -860,7 +860,7 @@
                 <div id="lucia-state-tile" class="mod-tile" data-state="uninstalled">
                   <div class="mod-tile-main">
                     <div class="mod-tile-head">
-                      <span class="mod-tile-name">회춘모드 적용 상태</span>
+                      <span class="mod-tile-name">Whitehorse v1.0.19 적용 상태</span>
                       <span id="lucia-pill" class="state-badge state-badge-muted">확인 중</span>
                     </div>
                     <div id="lucia-status-text" class="mod-tile-meta">상태 확인 중...</div>
@@ -871,50 +871,50 @@
                   </div>
                 </div>
 
-                <div class="lucia-studio-grid">
-                  <div class="lucia-preview-pair">
-                    <figure class="lucia-preview-frame">
-                      <img id="lucia-preview-front" class="lucia-preview-img" alt="정면 미리보기" />
-                      <figcaption>정면 미리보기</figcaption>
-                    </figure>
-                    <figure class="lucia-preview-frame">
-                      <img id="lucia-preview-side" class="lucia-preview-img" alt="측면 미리보기" />
-                      <figcaption>측면 미리보기</figcaption>
-                    </figure>
+                <div id="lucia-legacy-warn" style="display:none; margin-top:10px; padding:10px 12px; border-radius:10px; border:1px solid rgba(248,113,113,0.45); background:rgba(248,113,113,0.1);">
+                  <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap;">
+                    <div id="lucia-legacy-text" style="font-size:12.5px; font-weight:600; color:#fecaca;">
+                      ⚠ 구버전 루시아 회춘모드가 감지되었습니다. Whitehorse와 호환되지 않으니 먼저 삭제해 주세요!
+                    </div>
+                    <button type="button" id="btn-lucia-remove-legacy" class="btn btn-danger-soft btn-sm">구버전 회춘모드 삭제</button>
+                  </div>
+                </div>
+
+                <div class="card" style="margin-top:12px; padding:14px 16px; display:flex; flex-direction:column; gap:10px;">
+                  <div>
+                    <span class="lucia-choice-label">패키지 구성</span>
+                    <div style="font-size:13.5px; font-weight:600; margin-top:2px;">Whitehorse v1.0.19 · 100% 통합 외형 (얼굴 · 전신 피부 · 눈동자)</div>
+                    <p class="subtext" style="margin:4px 0 0; font-size:12px;">※ 원본 폴더를 건드리지 않고 <code>Mods/Whitehorse_v1_0_19_100_Full</code>에 NTFS 심볼릭 링크로 분리 설치됩니다. (조합당 약 8GB 여유 필요)</p>
                   </div>
 
-                  <div class="lucia-controls">
-                    <div>
-                      <span class="lucia-choice-label">얼굴형 변경 강도</span>
-                      <div class="lucia-choice-group">
-                        <button type="button" class="lucia-choice-btn" data-lucia-style="100">100%</button>
-                        <button type="button" class="lucia-choice-btn active" data-lucia-style="75">75%</button>
-                        <button type="button" class="lucia-choice-btn" data-lucia-style="50">50%</button>
-                      </div>
-                    </div>
+                  <div style="padding:10px 12px; border-radius:8px; border:1px solid rgba(251,191,36,0.35); background:rgba(251,191,36,0.08); font-size:12px; line-height:1.6;">
+                    <strong>설치 시 주의사항</strong><br />
+                    • 루시아 회춘모드(구버전)와 호환되지 않으니 <strong>회춘모드를 먼저 삭제</strong>하세요.<br />
+                    • 설치 전 원본 게임 파일을 백업하는 것을 권장합니다.<br />
+                    • 게임과 런처를 완전히 종료한 상태에서 실행하며, Windows 관리자 권한(UAC) 승인이 필요합니다.
+                  </div>
 
-                    <div>
-                      <span class="lucia-choice-label">피부 텍스처</span>
-                      <div class="lucia-choice-group">
-                        <button type="button" class="lucia-choice-btn" data-lucia-tex="Full">전체 보정</button>
-                        <button type="button" class="lucia-choice-btn active" data-lucia-tex="Lip">입술 조금 수정</button>
-                        <button type="button" class="lucia-choice-btn" data-lucia-tex="Stock">전체 원본</button>
-                      </div>
-                    </div>
+                  <details>
+                    <summary class="subtext" style="cursor:pointer; font-weight:600;">전용 설치기(Whitehorse 1.0.19.exe) 수동 설치 방법 6단계</summary>
+                    <ol style="margin:8px 0 0 18px; padding:0; font-size:12px; line-height:1.7;">
+                      <li>게임과 런처를 완전히 종료합니다.</li>
+                      <li>다운로드한 ZIP 파일의 모든 구성물을 새 폴더에 압축 해제합니다.</li>
+                      <li><code>Whitehorse 1.0.19.exe</code>를 실행하고 관리자 권한을 승인합니다.</li>
+                      <li>설치 프로그램에서 ① 게임 원본 폴더, ② 런처 폴더 두 경로를 지정합니다.</li>
+                      <li><strong>[새로 설치 및 적용]</strong> 버튼을 클릭하고 설치가 완료될 때까지 기다립니다.</li>
+                      <li>설치가 완료되면 평소와 동일하게 런처를 실행합니다.</li>
+                    </ol>
+                  </details>
 
-                    <p id="lucia-combo-desc" class="subtext" style="margin:0;">선택 조합을 확인하는 중...</p>
-                    <p class="subtext" style="margin:0; font-size:12px;">※ 설치 시 Windows 관리자 권한(UAC) 창이 한 번 표시되며, 게임과 VODKA가 종료된 상태여야 합니다. NTFS 여유 공간이 조합당 약 8GB 필요합니다.</p>
+                  <div class="lucia-action-row">
+                    <button type="button" id="btn-lucia-apply" class="btn btn-primary btn-sm">새로 설치 및 적용 (원클릭)</button>
+                    <button type="button" id="btn-lucia-stock" class="btn btn-soft btn-sm">원본 외형으로 복구</button>
+                    <button type="button" id="btn-lucia-cleanup" class="btn btn-danger-soft btn-sm">미사용 폴더 정리</button>
+                  </div>
 
-                    <div class="lucia-action-row">
-                      <button type="button" id="btn-lucia-apply" class="btn btn-primary btn-sm">선택 조합 바로 설치 및 적용</button>
-                      <button type="button" id="btn-lucia-stock" class="btn btn-soft btn-sm">원본 얼굴로 복구</button>
-                      <button type="button" id="btn-lucia-cleanup" class="btn btn-danger-soft btn-sm">미사용 조합 정리</button>
-                    </div>
-
-                    <div style="padding-top:6px; border-top:1px solid var(--border);">
-                      <span class="lucia-choice-label" style="margin-bottom:4px;">설치된 조합</span>
-                      <div id="lucia-combos-list"></div>
-                    </div>
+                  <div style="padding-top:8px; border-top:1px solid var(--border);">
+                    <span class="lucia-choice-label" style="margin-bottom:4px;">설치된 외형모드 폴더</span>
+                    <div id="lucia-combos-list"></div>
                   </div>
                 </div>
 

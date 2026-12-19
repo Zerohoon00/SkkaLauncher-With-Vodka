@@ -201,37 +201,36 @@ pub fn save_kbm_bindings(path: &Path, b: &KbmBindings) -> Result<()> {
         }
     }
 
+    let flag_num = |v: bool| if v { "1" } else { "0" };
     let mut out = String::with_capacity(1024);
-    let _ = writeln!(out, "[Settings]\r");
-    let _ = writeln!(out, "enabled={}\r", b.enabled);
-    let _ = writeln!(out, "sensitivity={}\r", b.sensitivity);
-    let _ = writeln!(out, "native_aim={}\r", b.native_aim);
-    let _ = writeln!(out, "aim_sensitivity={}\r", b.aim_sensitivity);
-    let _ = writeln!(out, "invert_y={}\r", b.invert_y);
-    let _ = writeln!(out, "menu_mouse={}\r", b.menu_mouse);
-    let _ = writeln!(out, "prompts={}\r", b.prompts.trim());
-    let _ = writeln!(out, "keyboard_driving={}\r", b.keyboard_driving);
+    let _ = writeln!(out, "# VODKA bindings.ini (saved by SkkaLauncher With Vodka)\r");
+    let _ = writeln!(out, "Enabled = {}\r", flag_num(b.enabled));
+    let _ = writeln!(out, "Sensitivity = {}\r", b.sensitivity);
+    let _ = writeln!(out, "NativeAim = {}\r", flag_num(b.native_aim));
+    let _ = writeln!(out, "AimSensitivity = {}\r", b.aim_sensitivity);
+    let _ = writeln!(out, "InvertY = {}\r", flag_num(b.invert_y));
+    let _ = writeln!(out, "MenuMouse = {}\r", flag_num(b.menu_mouse));
+    let _ = writeln!(out, "Prompts = {}\r", b.prompts.trim());
+    let _ = writeln!(out, "KeyboardDriving = {}\r", flag_num(b.keyboard_driving));
     let _ = writeln!(
         out,
-        "vehicle_auto_center={}\r",
+        "VehicleAutoCenter = {}\r",
         b.vehicle_auto_center.trim()
     );
-    let _ = writeln!(out, "native_actions={}\r", b.native_actions);
-    let _ = writeln!(out, "wheel_weapon_switch={}\r", b.wheel_weapon_switch);
-    let _ = writeln!(out, "sprint_mode={}\r", b.sprint_mode.trim());
-
+    let _ = writeln!(out, "NativeActions = {}\r", flag_num(b.native_actions));
+    let _ = writeln!(out, "WheelWeaponSwitch = {}\r", flag_num(b.wheel_weapon_switch));
+    let _ = writeln!(out, "SprintMode = {}\r", b.sprint_mode.trim());
     let _ = writeln!(out, "\r");
-    let _ = writeln!(out, "[Keys]\r");
 
     for &(action, _) in DEFAULT_KEYS {
         if let Some(binds) = b.keys.get(action) {
-            let _ = writeln!(out, "{}={}\r", action, format_key_list(binds));
+            let _ = writeln!(out, "{} = {}\r", action, format_key_list(binds));
         }
     }
 
     for (action, binds) in &b.keys {
         if !is_default_key(action) {
-            let _ = writeln!(out, "{}={}\r", action, format_key_list(binds));
+            let _ = writeln!(out, "{} = {}\r", action, format_key_list(binds));
         }
     }
 

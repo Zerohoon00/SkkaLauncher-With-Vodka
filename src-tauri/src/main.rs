@@ -2457,7 +2457,7 @@ fn get_game_dir() -> String {
     extras::skuza_config_path()
         .ok()
         .and_then(|p| fs::read_to_string(p).ok())
-        .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+        .and_then(|s| serde_json::from_str::<serde_json::Value>(s.trim_start_matches('\u{feff}')).ok())
         .and_then(|v| v.get("paths")?.get("gameDir")?.as_str().map(str::to_string))
         .unwrap_or_default()
 }
@@ -2474,7 +2474,8 @@ fn set_game_dir(path: String) -> Result<String, String> {
     let cfg_path = extras::skuza_config_path().map_err(|e| e.to_string())?;
     let mut root: serde_json::Value = if cfg_path.is_file() {
         let s = fs::read_to_string(&cfg_path).unwrap_or_else(|_| "{}".into());
-        serde_json::from_str(&s).unwrap_or_else(|_| serde_json::Value::Object(serde_json::Map::new()))
+        serde_json::from_str(s.trim_start_matches('\u{feff}'))
+            .unwrap_or_else(|_| serde_json::Value::Object(serde_json::Map::new()))
     } else {
         serde_json::Value::Object(serde_json::Map::new())
     };
@@ -2950,6 +2951,12 @@ fn cleanup_unused_lucia_combos(vodka_dir: String, game_dir: Option<String>) -> R
     lucia::cleanup_unused_lucia_combos(Path::new(vodka_dir.trim()), gd).map_err(|e| e.to_string())
 }
 
+#[tauri::command]
+fn remove_legacy_lucia_mods(vodka_dir: String, game_dir: Option<String>) -> Result<String, String> {
+    let gd = game_dir.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(Path::new);
+    lucia::remove_legacy_lucia_mods(Path::new(vodka_dir.trim()), gd).map_err(|e| e.to_string())
+}
+
 // --- Phase 4: Vice-Kor-Sub 3.3.0 Native Korean Subtitles ---
 #[tauri::command]
 fn get_vice_kor_sub_status(vodka_dir: String) -> vice_kor_sub::ViceKorSubStatus {
@@ -3347,6 +3354,7 @@ fn main() {
             install_lucia_combo,
             restore_lucia_stock,
             cleanup_unused_lucia_combos,
+            remove_legacy_lucia_mods,
             get_vice_kor_sub_status,
             ensure_vise_online,
             install_vice_kor_sub_zip,

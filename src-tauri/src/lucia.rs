@@ -1,6 +1,6 @@
 // src-tauri/src/lucia.rs
-// Built-in Lucia 회춘모드 (v0.9 R30.8) studio engine: embeds archive, renders previews,
-// runs Run.ps1 elevated with zero external GUI, and updates launcher gameDir atomically.
+// Built-in 루시아 외형모드 — Whitehorse (v1.0.19) studio engine: embeds archive,
+// guards against incompatible legacy Lucia 회춘모드, runs Run.ps1 elevated, and updates gameDir.
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use std::fs;
@@ -13,12 +13,16 @@ use zip::ZipArchive;
 use std::os::windows::process::CommandExt;
 
 use crate::mod_registry::{
-    ensure_truekeys_vodka_on, is_truekeys_hooked_in_game_dir, record_mod_install,
-    resolve_game_dir, sync_vodka_bindings_for_truekeys, update_launcher_game_dir,
+    ensure_bindings_file_enabled, ensure_truekeys_vodka_on, is_truekeys_hooked_in_game_dir,
+    record_mod_install, resolve_game_dir, sync_vodka_bindings_for_truekeys,
+    update_launcher_game_dir,
 };
 use crate::mod_updater::{is_game_or_vodka_running, strip_zone_identifiers};
 
-const EMBEDDED_LUCIA_ZIP: &[u8] = include_bytes!("../assets/lucia_r308.zip");
+const EMBEDDED_WHITEHORSE_ZIP: &[u8] = include_bytes!("../assets/whitehorse_v1.0.19.zip");
+pub const WHITEHORSE_VERSION: &str = "v1.0.19";
+pub const WHITEHORSE_FOLDER_NAME: &str = "Whitehorse_v1_0_19_100_Full";
+
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
@@ -34,6 +38,11 @@ pub struct LuciaComboInfo {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LuciaStatus {
     pub extracted: bool,
+    pub mod_version: String,
+    pub whitehorse_installed: bool,
+    pub whitehorse_active: bool,
+    pub legacy_lucia_combos: Vec<String>,
+    pub legacy_lucia_active: bool,
     pub orig_game_dir: Option<String>,
     pub active_game_dir: Option<String>,
     pub active_style: Option<String>,
@@ -48,20 +57,42 @@ pub struct LuciaPreviewImages {
     pub side_data_url: String,
 }
 
-fn validate_style_texture(style: &str, texture: &str) -> Result<(&'static str, &'static str)> {
-    let s = match style.trim() {
-        "100" => "100",
-        "75" => "75",
-        "50" => "50",
-        other => bail!("지원하지 않는 얼굴형 비율입니다: {other} (100 / 75 / 50)"),
+pub fn is_whitehorse_dir(dir: &Path) -> bool {
+    if dir
+        .file_name()
+        .and_then(|n| n.to_str())
+        .is_some_and(|n| n.to_ascii_lowercase().starts_with("whitehorse_"))
+    {
+        return true;
+    }
+    let marker = dir.join("R30-verified.txt");
+    fs::read_to_string(marker)
+        .ok()
+        .is_some_and(|s| s.to_ascii_lowercase().contains("whitehorse"))
+}
+
+pub fn is_legacy_lucia_folder_name(name: &str) -> bool {
+    name.to_ascii_lowercase().starts_with("lucia_")
+}
+
+pub fn list_legacy_lucia_folders(orig_gd: &Path) -> Vec<PathBuf> {
+    let mods_dir = orig_gd.join("Mods");
+    let Ok(entries) = fs::read_dir(&mods_dir) else {
+        return Vec::new();
     };
-    let t = match texture.trim() {
-        "Full" | "full" => "Full",
-        "Lip" | "lip" => "Lip",
-        "Stock" | "stock" => "Stock",
-        other => bail!("지원하지 않는 텍스처 옵션입니다: {other} (Full / Lip / Stock)"),
-    };
-    Ok((s, t))
+    let mut found = Vec::new();
+    for entry in entries.flatten() {
+        let p = entry.path();
+        if !p.is_dir() {
+            continue;
+        }
+        let name = entry.file_name().to_string_lossy().to_string();
+        if is_legacy_lucia_folder_name(&name) {
+            found.push(p);
+        }
+    }
+    found.sort_by(|a, b| a.file_name().cmp(&b.file_name()));
+    found
 }
 
 fn find_lucia_root_with_run_ps1(dir: &Path) -> Option<PathBuf> {
@@ -84,14 +115,14 @@ fn find_lucia_root_with_run_ps1(dir: &Path) -> Option<PathBuf> {
 }
 
 pub fn ensure_lucia_extracted(vodka_dir: &Path) -> Result<PathBuf> {
-    let target_dir = vodka_dir.join("tools").join("Lucia");
+    let target_dir = vodka_dir.join("tools").join("Whitehorse");
     if let Some(root) = find_lucia_root_with_run_ps1(&target_dir) {
         return Ok(root);
     }
 
-    fs::create_dir_all(&target_dir).context("tools/Lucia 폴더 생성 실패")?;
-    let mut archive = ZipArchive::new(Cursor::new(EMBEDDED_LUCIA_ZIP))
-        .context("내장 Lucia_v0.9_R30.8.zip 열기 실패")?;
+    fs::create_dir_all(&target_dir).context("tools/Whitehorse 폴더 생성 실패")?;
+    let mut archive = ZipArchive::new(Cursor::new(EMBEDDED_WHITEHORSE_ZIP))
+        .context("내장 Whitehorse_v1.0.19.zip 열기 실패")?;
     for i in 0..archive.len() {
         let mut entry = archive.by_index(i)?;
         if entry.is_dir() {
@@ -110,39 +141,65 @@ pub fn ensure_lucia_extracted(vodka_dir: &Path) -> Result<PathBuf> {
 
     strip_zone_identifiers(&target_dir);
     find_lucia_root_with_run_ps1(&target_dir)
-        .context("내장 Lucia 압축 해제 후 files/Run.ps1을 찾지 못했습니다.")
+        .context("내장 Whitehorse 압축 해제 후 files/Run.ps1을 찾지 못했습니다.")
 }
 
 fn is_lucia_patched_dir(dir: &Path) -> bool {
     dir.join("R30-verified.txt").is_file() || dir.join("R29-verified.txt").is_file()
 }
 
-pub fn resolve_original_game_dir(vodka_dir: &Path, explicit_game_dir: Option<&Path>) -> Option<PathBuf> {
+pub fn resolve_original_game_dir(
+    vodka_dir: &Path,
+    explicit_game_dir: Option<&Path>,
+) -> Option<PathBuf> {
     if let Some(cur) = resolve_game_dir(vodka_dir, explicit_game_dir) {
         if !is_lucia_patched_dir(&cur) {
             return Some(cur);
         }
-        // Walk up `<orig>/Mods/Lucia_R308_*` -> `<orig>`
+        // Walk up `<orig>/Mods/<Whitehorse_* | Lucia_*>` -> `<orig>`
         if let Some(orig) = cur.parent().and_then(|p| p.parent()) {
             if orig.join("game_scarlett_master.exe").is_file() && !is_lucia_patched_dir(orig) {
                 return Some(orig.to_path_buf());
             }
         }
     }
-    let saved = vodka_dir.join("tools").join("Lucia").join("orig_game_dir.txt");
-    if let Ok(raw) = fs::read_to_string(&saved) {
-        let p = PathBuf::from(raw.trim());
-        if p.is_dir() && p.join("game_scarlett_master.exe").is_file() && !is_lucia_patched_dir(&p) {
-            return Some(p);
+    for saved in [
+        vodka_dir.join("tools").join("Whitehorse").join("orig_game_dir.txt"),
+        vodka_dir.join("tools").join("Lucia").join("orig_game_dir.txt"),
+    ] {
+        if let Ok(raw) = fs::read_to_string(&saved) {
+            let p = PathBuf::from(raw.trim());
+            if p.is_dir()
+                && p.join("game_scarlett_master.exe").is_file()
+                && !is_lucia_patched_dir(&p)
+            {
+                return Some(p);
+            }
         }
     }
     None
 }
 
 fn parse_combo_name(folder_name: &str) -> Option<(String, String)> {
-    let rest = folder_name.strip_prefix("Lucia_R308_")?;
-    let (style, texture) = rest.split_once('_')?;
-    Some((style.to_string(), texture.to_string()))
+    if folder_name.eq_ignore_ascii_case(WHITEHORSE_FOLDER_NAME) {
+        return Some((WHITEHORSE_VERSION.to_string(), "통합 외형".to_string()));
+    }
+    let lower = folder_name.to_ascii_lowercase();
+    if let Some(rest) = lower.strip_prefix("whitehorse_") {
+        let ver_label = rest
+            .strip_suffix("_100_full")
+            .unwrap_or(rest)
+            .replace('_', ".");
+        return Some((ver_label, "통합 외형".to_string()));
+    }
+    if let Some(rest) = folder_name.strip_prefix("Lucia_R308_") {
+        let (style, texture) = rest.split_once('_')?;
+        return Some((style.to_string(), texture.to_string()));
+    }
+    if is_legacy_lucia_folder_name(folder_name) {
+        return Some(("구버전 회춘모드".to_string(), folder_name.to_string()));
+    }
+    None
 }
 
 fn read_log_tail(root: &Path, max_lines: usize) -> Option<String> {
@@ -188,13 +245,37 @@ fn base64_encode(input: &[u8]) -> String {
 fn paths_match(a: &Path, b: &Path) -> bool {
     let ca = a.canonicalize().unwrap_or_else(|_| a.to_path_buf());
     let cb = b.canonicalize().unwrap_or_else(|_| b.to_path_buf());
-    ca.to_string_lossy().eq_ignore_ascii_case(&cb.to_string_lossy())
+    ca.to_string_lossy()
+        .eq_ignore_ascii_case(&cb.to_string_lossy())
+}
+
+fn read_launcher_bindings_override(cfg_path: &Path, vodka_dir: &Path) -> Option<PathBuf> {
+    let raw = fs::read_to_string(cfg_path).ok()?;
+    let val: serde_json::Value = serde_json::from_str(raw.trim_start_matches('\u{feff}')).ok()?;
+    let bind = val
+        .get("paths")?
+        .get("bindings")?
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())?;
+    let p = PathBuf::from(bind);
+    if p.is_absolute() {
+        Some(p)
+    } else {
+        Some(vodka_dir.join(p))
+    }
 }
 
 pub fn get_lucia_status(vodka_dir: &Path, game_dir: Option<&Path>) -> LuciaStatus {
-    let root = find_lucia_root_with_run_ps1(&vodka_dir.join("tools").join("Lucia"));
+    let root = find_lucia_root_with_run_ps1(&vodka_dir.join("tools").join("Whitehorse"));
     let active_gd = resolve_game_dir(vodka_dir, game_dir);
     let orig_gd = resolve_original_game_dir(vodka_dir, game_dir);
+
+    let whitehorse_active = active_gd.as_deref().is_some_and(is_whitehorse_dir);
+    let legacy_lucia_active = active_gd
+        .as_deref()
+        .and_then(|d| d.file_name().and_then(|n| n.to_str()))
+        .is_some_and(is_legacy_lucia_folder_name);
 
     let (active_style, active_texture) = active_gd
         .as_deref()
@@ -205,21 +286,33 @@ pub fn get_lucia_status(vodka_dir: &Path, game_dir: Option<&Path>) -> LuciaStatu
         .unwrap_or((None, None));
 
     let mut installed_combos = Vec::new();
+    let mut whitehorse_installed = false;
+    let mut legacy_lucia_combos = Vec::new();
+
     if let Some(orig) = orig_gd.as_deref() {
         let mods_dir = orig.join("Mods");
         if let Ok(entries) = fs::read_dir(&mods_dir) {
             for e in entries.flatten() {
                 let p = e.path();
-                if !p.is_dir() || !p.join("R30-verified.txt").is_file() {
+                if !p.is_dir() {
                     continue;
                 }
                 let fname = e.file_name().to_string_lossy().to_string();
+                let is_wh_folder = fname.to_ascii_lowercase().starts_with("whitehorse_");
+                let is_legacy = is_legacy_lucia_folder_name(&fname);
+                if is_legacy {
+                    legacy_lucia_combos.push(fname.clone());
+                }
+                if !p.join("R30-verified.txt").is_file() {
+                    continue;
+                }
+                if is_wh_folder || is_whitehorse_dir(&p) {
+                    whitehorse_installed = true;
+                }
                 let Some((style, texture)) = parse_combo_name(&fname) else {
                     continue;
                 };
-                let active = active_gd
-                    .as_deref()
-                    .is_some_and(|agd| paths_match(agd, &p));
+                let active = active_gd.as_deref().is_some_and(|agd| paths_match(agd, &p));
                 installed_combos.push(LuciaComboInfo {
                     folder_name: fname,
                     path: p.to_string_lossy().to_string(),
@@ -232,10 +325,21 @@ pub fn get_lucia_status(vodka_dir: &Path, game_dir: Option<&Path>) -> LuciaStatu
         installed_combos.sort_by(|a, b| a.folder_name.cmp(&b.folder_name));
     }
 
+    if vodka_dir.join("tools").join("Lucia").is_dir() {
+        legacy_lucia_combos.push("tools/Lucia".to_string());
+    }
+    legacy_lucia_combos.sort();
+    legacy_lucia_combos.dedup();
+
     let last_log_tail = root.as_deref().and_then(|r| read_log_tail(r, 6));
 
     LuciaStatus {
         extracted: root.is_some(),
+        mod_version: WHITEHORSE_VERSION.to_string(),
+        whitehorse_installed,
+        whitehorse_active,
+        legacy_lucia_combos,
+        legacy_lucia_active,
         orig_game_dir: orig_gd.map(|p| p.to_string_lossy().to_string()),
         active_game_dir: active_gd.map(|p| p.to_string_lossy().to_string()),
         active_style,
@@ -245,14 +349,21 @@ pub fn get_lucia_status(vodka_dir: &Path, game_dir: Option<&Path>) -> LuciaStatu
     }
 }
 
-pub fn get_lucia_preview(vodka_dir: &Path, style: &str, texture: &str) -> Result<LuciaPreviewImages> {
-    let (s, t) = validate_style_texture(style, texture)?;
+pub fn get_lucia_preview(
+    vodka_dir: &Path,
+    style: &str,
+    texture: &str,
+) -> Result<LuciaPreviewImages> {
     let root = ensure_lucia_extracted(vodka_dir)?;
     let files_dir = root.join("files");
-    let front_bytes = fs::read(files_dir.join(format!("face{s}_{t}.jpg")))
-        .with_context(|| format!("정면 미리보기 이미지 없음: face{s}_{t}.jpg"))?;
-    let side_bytes = fs::read(files_dir.join(format!("side{s}_{t}.jpg")))
-        .with_context(|| format!("측면 미리보기 이미지 없음: side{s}_{t}.jpg"))?;
+    let front_bytes = fs::read(files_dir.join(format!("face{style}_{texture}.jpg")))
+        .with_context(|| {
+            format!("Whitehorse {WHITEHORSE_VERSION} 패키지에는 미리보기 이미지가 포함되지 않습니다.")
+        })?;
+    let side_bytes = fs::read(files_dir.join(format!("side{style}_{texture}.jpg")))
+        .with_context(|| {
+            format!("Whitehorse {WHITEHORSE_VERSION} 패키지에는 측면 미리보기 이미지가 포함되지 않습니다.")
+        })?;
     Ok(LuciaPreviewImages {
         front_data_url: format!("data:image/jpeg;base64,{}", base64_encode(&front_bytes)),
         side_data_url: format!("data:image/jpeg;base64,{}", base64_encode(&side_bytes)),
@@ -263,20 +374,44 @@ fn ps_quote(s: &str) -> String {
     s.replace('\'', "''")
 }
 
+fn find_installed_whitehorse_target(orig_gd: &Path) -> Option<PathBuf> {
+    let preferred = orig_gd.join("Mods").join(WHITEHORSE_FOLDER_NAME);
+    if preferred.join("R30-verified.txt").is_file() {
+        return Some(preferred);
+    }
+    let mods_dir = orig_gd.join("Mods");
+    let mut candidates: Vec<(std::time::SystemTime, PathBuf)> = Vec::new();
+    for entry in fs::read_dir(&mods_dir).ok()?.flatten() {
+        let p = entry.path();
+        if !p.is_dir() {
+            continue;
+        }
+        let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
+        let marker = p.join("R30-verified.txt");
+        if (name.starts_with("whitehorse_") || is_whitehorse_dir(&p)) && marker.is_file() {
+            let mtime = fs::metadata(&marker)
+                .and_then(|m| m.modified())
+                .unwrap_or(std::time::SystemTime::UNIX_EPOCH);
+            candidates.push((mtime, p));
+        }
+    }
+    candidates.sort_by_key(|(t, _)| *t);
+    candidates.pop().map(|(_, p)| p)
+}
+
 pub fn install_lucia_combo(
     vodka_dir: &Path,
     game_dir: Option<&Path>,
     data_dir: Option<&Path>,
-    style: &str,
-    texture: &str,
+    _style: &str,
+    _texture: &str,
 ) -> Result<String> {
-    let (s, t) = validate_style_texture(style, texture)?;
     if is_game_or_vodka_running() {
-        bail!("게임(vodka.exe / vodka-launcher.exe / game_scarlett_master.exe)이 실행 중이면 회춘모드 설치가 차단됩니다. 게임을 완전히 종료한 뒤 다시 시도해 주세요.");
+        bail!("게임 또는 런처(vodka.exe / vodka-launcher.exe / larp.exe / game_scarlett_master.exe)가 실행 중이면 설치가 차단됩니다. 완전히 종료한 뒤 다시 시도해 주세요.");
     }
 
-    let lucia_root = ensure_lucia_extracted(vodka_dir)?;
-    let run_ps1 = lucia_root.join("files").join("Run.ps1");
+    let wh_root = ensure_lucia_extracted(vodka_dir)?;
+    let run_ps1 = wh_root.join("files").join("Run.ps1");
     let orig_gd = resolve_original_game_dir(vodka_dir, game_dir).context(
         "게임 원본 폴더를 찾을 수 없습니다. 먼저 게임 원본 폴더(game_scarlett_master.exe 위치)를 지정해 주세요.",
     )?;
@@ -287,15 +422,38 @@ pub fn install_lucia_combo(
         );
     }
 
+    // Legacy incompatibility guard: block Whitehorse install if old Lucia 회춘모드 exists
+    let mut legacy_names: Vec<String> = list_legacy_lucia_folders(&orig_gd)
+        .into_iter()
+        .filter_map(|p| p.file_name().and_then(|n| n.to_str()).map(str::to_string))
+        .collect();
+    if let Some(cur) = resolve_game_dir(vodka_dir, game_dir) {
+        if let Some(name) = cur.file_name().and_then(|n| n.to_str()) {
+            if is_legacy_lucia_folder_name(name) && !legacy_names.iter().any(|x| x == name) {
+                legacy_names.push(name.to_string());
+            }
+        }
+    }
+    if !legacy_names.is_empty() {
+        bail!(
+            "루시아 회춘모드(구버전: {})와 호환되지 않습니다. 먼저 '구버전 회춘모드 삭제' 버튼으로 회춘모드를 제거한 뒤 설치해 주세요.",
+            legacy_names.join(", ")
+        );
+    }
+
     // Persist original game root so restoring stock always works even across restarts
-    let tools_lucia = vodka_dir.join("tools").join("Lucia");
-    let _ = fs::create_dir_all(&tools_lucia);
+    let tools_wh = vodka_dir.join("tools").join("Whitehorse");
+    let _ = fs::create_dir_all(&tools_wh);
     let _ = fs::write(
-        tools_lucia.join("orig_game_dir.txt"),
+        tools_wh.join("orig_game_dir.txt"),
         orig_gd.to_string_lossy().as_bytes(),
     );
 
-    // Pre-sync TrueKeys consistency so Run.ps1::Check-InputSet never aborts
+    let vodka_cfg = crate::extras::skuza_config_path()
+        .ok()
+        .filter(|p| p.is_file());
+
+    // Pre-sync TrueKeys & VODKA bindings.ini so Run.ps1::Check-InputSet never aborts
     if is_truekeys_hooked_in_game_dir(&orig_gd) {
         let tk_ini = orig_gd.join("truekeys.ini");
         if tk_ini.is_file() {
@@ -306,14 +464,26 @@ pub fn install_lucia_combo(
             }
         }
         let _ = sync_vodka_bindings_for_truekeys(vodka_dir, Some(&orig_gd), data_dir, true);
+
+        // Also ensure the exact bindings file Check-InputSet inspects exists with a single Enabled = 0 line
+        let cfg_for_bind = vodka_cfg
+            .clone()
+            .unwrap_or_else(|| vodka_dir.join("launcher-config.json"));
+        let check_bind = read_launcher_bindings_override(&cfg_for_bind, vodka_dir)
+            .filter(|p| {
+                !p.file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|n| n.eq_ignore_ascii_case("truekeys.ini"))
+            })
+            .unwrap_or_else(|| vodka_dir.join("bindings.ini"));
+        if vodka_dir.join("vodka-launcher.exe").is_file() || check_bind.is_file() {
+            let _ = ensure_bindings_file_enabled(&check_bind, "0");
+        }
     }
 
-    // Run official Run.ps1 elevated via a UTF-8 BOM wrapper script (avoids quoting issues)
+    // Run official Run.ps1 elevated via UTF-8 BOM wrapper script (Whitehorse uses fixed 100 / Full)
     let tmp = tempfile::tempdir()?;
-    let wrapper_path = tmp.path().join("slvk_lucia_run.ps1");
-    let vodka_cfg = crate::extras::skuza_config_path()
-        .ok()
-        .filter(|p| p.is_file());
+    let wrapper_path = tmp.path().join("slvk_whitehorse_run.ps1");
     let vodka_cfg_arg = vodka_cfg
         .as_ref()
         .map(|p| format!(" -VodkaSettings '{}'", ps_quote(&p.to_string_lossy())))
@@ -321,30 +491,29 @@ pub fn install_lucia_combo(
 
     let script = format!(
         "\u{feff}$ErrorActionPreference = 'Stop'\r\n\
-         & '{}' -Action Install -GameRoot '{}' -LauncherRoot '{}' -Style '{}' -Texture '{}'{}\r\n\
+         & '{}' -Action Install -GameRoot '{}' -LauncherRoot '{}' -Style '100' -Texture 'Full'{}\r\n\
          exit $LASTEXITCODE\r\n",
         ps_quote(&run_ps1.to_string_lossy()),
         ps_quote(&orig_gd.to_string_lossy()),
         ps_quote(&vodka_dir.to_string_lossy()),
-        s,
-        t,
         vodka_cfg_arg,
     );
-    fs::write(&wrapper_path, script.as_bytes()).context("임시 Lucia 실행 스크립트 생성 실패")?;
+    fs::write(&wrapper_path, script.as_bytes())
+        .context("임시 Whitehorse 실행 스크립트 생성 실패")?;
 
     #[cfg(windows)]
     {
         let ps_cmd = format!(
             "$p = Start-Process -FilePath 'powershell.exe' -ArgumentList @('-NoProfile','-ExecutionPolicy','Bypass','-WindowStyle','Hidden','-File','{}') -WorkingDirectory '{}' -Verb RunAs -Wait -PassThru; exit $p.ExitCode",
             ps_quote(&wrapper_path.to_string_lossy()),
-            ps_quote(&lucia_root.to_string_lossy()),
+            ps_quote(&wh_root.to_string_lossy()),
         );
         let mut cmd = Command::new("powershell");
         cmd.args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", &ps_cmd]);
         cmd.creation_flags(CREATE_NO_WINDOW);
-        let out = cmd.output().context("회춘모드 관리자 권한 실행 실패")?;
+        let out = cmd.output().context("Whitehorse 관리자 권한 실행 실패")?;
         if !out.status.success() {
-            let log_err = read_log_tail(&lucia_root, 12)
+            let log_err = read_log_tail(&wh_root, 12)
                 .and_then(|tail| {
                     tail.lines()
                         .rev()
@@ -358,44 +527,85 @@ pub fn install_lucia_combo(
             } else if !stderr.is_empty() {
                 stderr
             } else {
-                format!("exit {:?} (관리자 권한 승인 취소 또는 NTFS 여유 공간 8GB 확인 필요)", out.status.code())
+                format!(
+                    "exit {:?} (관리자 권한 승인 취소 또는 NTFS 여유 공간 8GB 확인 필요)",
+                    out.status.code()
+                )
             };
-            bail!("회춘모드 설치 실패: {detail}");
+            bail!("Whitehorse 설치 실패: {detail}");
         }
     }
     #[cfg(not(windows))]
     {
-        bail!("Lucia 회춘모드 심볼릭 링크 설치는 Windows 환경에서만 지원됩니다.");
+        bail!("Whitehorse 심볼릭 링크 설치는 Windows 환경에서만 지원됩니다.");
     }
 
-    let target_combo_dir = orig_gd.join("Mods").join(format!("Lucia_R308_{s}_{t}"));
-    if !target_combo_dir.join("R30-verified.txt").is_file() {
-        let log_tail = read_log_tail(&lucia_root, 6).unwrap_or_default();
-        bail!(
-            "회춘모드 조합 검증 파일(R30-verified.txt)이 생성되지 않았습니다. 로그: {log_tail}"
-        );
-    }
+    let Some(target_combo_dir) = find_installed_whitehorse_target(&orig_gd) else {
+        let log_tail = read_log_tail(&wh_root, 6).unwrap_or_default();
+        bail!("Whitehorse 검증 파일(R30-verified.txt)이 생성되지 않았습니다. 로그: {log_tail}");
+    };
 
     update_launcher_game_dir(vodka_dir, &target_combo_dir)?;
     let _ = record_mod_install(
         vodka_dir,
         "lucia",
-        "Lucia 회춘모드",
-        "v0.9 R30.8",
+        "루시아 외형모드 (Whitehorse)",
+        WHITEHORSE_VERSION,
         "bundled",
         None,
-        vec!["tools/Lucia".into()],
+        vec!["tools/Whitehorse".into()],
     );
 
-    let tex_label = match t {
-        "Full" => "전체 보정",
-        "Lip" => "입술 조금 수정",
-        _ => "전체 원본",
-    };
     Ok(format!(
-        "Lucia 회춘모드({s}% · {tex_label}) 설치 및 런처 자동 연결 완료! ({})",
+        "루시아 외형모드 Whitehorse {WHITEHORSE_VERSION} 설치 및 런처 자동 연결 완료! ({})",
         target_combo_dir.display()
     ))
+}
+
+pub fn remove_legacy_lucia_mods(vodka_dir: &Path, game_dir: Option<&Path>) -> Result<String> {
+    if is_game_or_vodka_running() {
+        bail!("게임 또는 런처가 실행 중에는 구버전 회춘모드를 삭제할 수 없습니다. 완전히 종료한 뒤 다시 시도해 주세요.");
+    }
+
+    let orig_gd = resolve_original_game_dir(vodka_dir, game_dir);
+    let active_gd = resolve_game_dir(vodka_dir, game_dir);
+    let mut removed = Vec::new();
+
+    if let Some(orig) = orig_gd.as_deref() {
+        let active_is_legacy = active_gd
+            .as_deref()
+            .and_then(|d| d.file_name().and_then(|n| n.to_str()))
+            .is_some_and(is_legacy_lucia_folder_name);
+        if active_is_legacy {
+            update_launcher_game_dir(vodka_dir, orig)?;
+            removed.push("런처 경로 원본 복원".to_string());
+        }
+        for folder in list_legacy_lucia_folders(orig) {
+            let name = folder
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_default();
+            fs::remove_dir_all(&folder)
+                .with_context(|| format!("구버전 회춘모드 폴더 삭제 실패: {}", folder.display()))?;
+            removed.push(name);
+        }
+    }
+
+    let tools_lucia = vodka_dir.join("tools").join("Lucia");
+    if tools_lucia.is_dir() {
+        fs::remove_dir_all(&tools_lucia).context("tools/Lucia 폴더 삭제 실패")?;
+        removed.push("tools/Lucia".to_string());
+    }
+
+    if removed.is_empty() {
+        Ok("삭제할 구버전 루시아 회춘모드가 없습니다.".into())
+    } else {
+        Ok(format!(
+            "구버전 루시아 회춘모드 삭제 완료 ({}건): {}",
+            removed.len(),
+            removed.join(", ")
+        ))
+    }
 }
 
 pub fn restore_lucia_stock(vodka_dir: &Path, game_dir: Option<&Path>) -> Result<String> {
@@ -404,21 +614,21 @@ pub fn restore_lucia_stock(vodka_dir: &Path, game_dir: Option<&Path>) -> Result<
     )?;
     update_launcher_game_dir(vodka_dir, &orig_gd)?;
     Ok(format!(
-        "원본 얼굴(게임 원본 폴더)로 복구했습니다! ({})",
+        "원본 외형(게임 원본 폴더)으로 복구했습니다! ({})",
         orig_gd.display()
     ))
 }
 
 pub fn cleanup_unused_lucia_combos(vodka_dir: &Path, game_dir: Option<&Path>) -> Result<String> {
     if is_game_or_vodka_running() {
-        bail!("게임 실행 중에는 회춘모드 조합을 정리할 수 없습니다. 게임을 종료한 뒤 다시 시도해 주세요.");
+        bail!("게임 실행 중에는 외형모드 폴더를 정리할 수 없습니다. 게임을 종료한 뒤 다시 시도해 주세요.");
     }
     let orig_gd = resolve_original_game_dir(vodka_dir, game_dir)
         .context("게임 원본 폴더를 찾을 수 없습니다.")?;
     let active_gd = resolve_game_dir(vodka_dir, game_dir);
     let mods_dir = orig_gd.join("Mods");
     if !mods_dir.is_dir() {
-        return Ok("정리할 미사용 회춘모드 조합이 없습니다.".into());
+        return Ok("정리할 미사용 외형모드 폴더가 없습니다.".into());
     }
 
     let mut removed = Vec::new();
@@ -429,22 +639,23 @@ pub fn cleanup_unused_lucia_combos(vodka_dir: &Path, game_dir: Option<&Path>) ->
             continue;
         }
         let name = entry.file_name().to_string_lossy().to_string();
-        if !name.starts_with("Lucia_R308_") {
+        let lower = name.to_ascii_lowercase();
+        if !lower.starts_with("lucia_") && !lower.starts_with("whitehorse_") {
             continue;
         }
         if active_gd.as_deref().is_some_and(|agd| paths_match(agd, &p)) {
             continue;
         }
         fs::remove_dir_all(&p)
-            .with_context(|| format!("미사용 조합 삭제 실패: {}", p.display()))?;
+            .with_context(|| format!("미사용 폴더 삭제 실패: {}", p.display()))?;
         removed.push(name);
     }
 
     if removed.is_empty() {
-        Ok("정리할 미사용 회춘모드 조합이 없습니다.".into())
+        Ok("정리할 미사용 외형모드 폴더가 없습니다.".into())
     } else {
         Ok(format!(
-            "미사용 회춘모드 조합 {}개를 정리했습니다: {}",
+            "미사용 외형모드 폴더 {}개를 정리했습니다: {}",
             removed.len(),
             removed.join(", ")
         ))

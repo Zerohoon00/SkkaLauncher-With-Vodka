@@ -4,6 +4,7 @@ use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
 use std::fs;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -282,55 +283,100 @@ pub fn update_launcher_game_dir(vodka_dir: &Path, new_game_dir: &Path) -> Result
     Ok(())
 }
 
-/// TrueKeys actually loads from `game_dir` via FidelityFX loader proxy DLL + icon SWF.
+/// Compare `amd_fidelityfx_loader_xbox_original.dll` and `amd_fidelityfx_loader_xbox.dll`.
+pub fn are_fidelityfx_loaders_different(game_dir: &Path) -> bool {
+    let original = game_dir.join("amd_fidelityfx_loader_xbox_original.dll");
+    let active = game_dir.join("amd_fidelityfx_loader_xbox.dll");
+    let (Ok(a), Ok(b)) = (fs::metadata(&original), fs::metadata(&active)) else {
+        return false;
+    };
+    if !a.is_file() || !b.is_file() || a.len() == 0 || b.len() == 0 {
+        return false;
+    }
+    if a.len() != b.len() {
+        return true;
+    }
+    let (Ok(mut fa), Ok(mut fb)) = (fs::File::open(original), fs::File::open(active)) else {
+        return false;
+    };
+    let (mut ba, mut bb) = ([0u8; 8192], [0u8; 8192]);
+    let mut rem = a.len();
+    while rem > 0 {
+        let n = rem.min(ba.len() as u64) as usize;
+        if fa.read_exact(&mut ba[..n]).is_err() || fb.read_exact(&mut bb[..n]).is_err() {
+            return false;
+        }
+        if ba[..n] != bb[..n] {
+            return true;
+        }
+        rem -= n as u64;
+    }
+    false
+}
+
+/// TrueKeys actually loads from `game_dir` via a modified FidelityFX loader proxy DLL + icon SWF.
 pub fn is_truekeys_hooked_in_game_dir(game_dir: &Path) -> bool {
     game_dir.join("amd_fidelityfx_loader_xbox_original.dll").is_file()
+        && game_dir.join("amd_fidelityfx_loader_xbox.dll").is_file()
         && game_dir.join("input_icons_truekeys.gfx").is_file()
+        && are_fidelityfx_loaders_different(game_dir)
+}
+
+/// True when partial/unmatched TrueKeys proxy remnants exist in `game_dir`.
+pub fn has_broken_truekeys_proxy(game_dir: &Path) -> bool {
+    let has_remnant = game_dir.join("amd_fidelityfx_loader_xbox_original.dll").is_file()
+        || game_dir.join("input_icons_truekeys.gfx").is_file();
+    has_remnant && !is_truekeys_hooked_in_game_dir(game_dir)
 }
 
 /// Ensure `[options]` in `truekeys.ini` contains `vodka = on`.
 pub fn ensure_truekeys_vodka_on(raw: &str) -> String {
     let clean = raw.trim_start_matches('\u{feff}');
     let newline = if clean.contains("\r\n") { "\r\n" } else { "\n" };
-    let mut lines: Vec<String> = clean.lines().map(|l| l.to_string()).collect();
+    let mut out: Vec<String> = Vec::new();
     let mut cur_sec = String::new();
     let mut options_idx: Option<usize> = None;
-    let mut replaced = false;
+    let mut wrote_vodka = false;
 
-    for (i, line) in lines.iter_mut().enumerate() {
+    for line in clean.lines() {
         let t = line.trim();
         if t.starts_with('[') && t.ends_with(']') {
             cur_sec = t[1..t.len() - 1].trim().to_string();
-            if cur_sec.eq_ignore_ascii_case("options") {
-                options_idx = Some(i);
+            if cur_sec.eq_ignore_ascii_case("options") && options_idx.is_none() {
+                options_idx = Some(out.len());
             }
+            out.push(line.to_string());
             continue;
         }
         if cur_sec.eq_ignore_ascii_case("options") && !t.is_empty() && !t.starts_with([';', '#']) {
             if let Some((k, _)) = t.split_once('=') {
                 if k.trim().eq_ignore_ascii_case("vodka") {
-                    *line = "vodka = on".to_string();
-                    replaced = true;
-                    break;
+                    if !wrote_vodka {
+                        out.push("vodka = on".to_string());
+                        wrote_vodka = true;
+                    }
+                    // Drop duplicate `vodka =` lines so Whitehorse Run.ps1 sees exactly 1
+                    continue;
                 }
             }
         }
+        out.push(line.to_string());
     }
 
-    if !replaced {
+    if !wrote_vodka {
         if let Some(pos) = options_idx {
-            lines.insert(pos + 1, "vodka = on".to_string());
+            out.insert(pos + 1, "vodka = on".to_string());
         } else {
             let mut head = vec!["[options]".to_string(), "vodka = on".to_string()];
-            if !lines.is_empty() {
+            if !out.is_empty() {
                 head.push(String::new());
             }
-            head.extend(lines);
-            lines = head;
+            head.extend(out);
+            out = head;
         }
     }
 
-    lines.join(newline) + newline
+    out.join(newline) + newline
 }
 
 pub fn truekeys_has_vodka_on(raw: &str) -> bool {
@@ -383,6 +429,10 @@ pub fn collect_bindings_ini_paths(
     raw_list.push(vodka_dir.join("bindings.ini"));
     if let Some(dd) = data_dir {
         raw_list.push(dd.join("bindings.ini"));
+        raw_list.push(dd.join("larp").join("bindings.ini"));
+    }
+    if let Some(local_appdata) = std::env::var_os("LOCALAPPDATA") {
+        raw_list.push(PathBuf::from(local_appdata).join("larp").join("bindings.ini"));
     }
     if let Some(appdata) = std::env::var_os("APPDATA") {
         raw_list.push(PathBuf::from(appdata).join("vodka").join("bindings.ini"));
@@ -411,6 +461,7 @@ pub fn collect_bindings_ini_paths(
 }
 
 pub fn parse_bindings_enabled(raw: &str) -> Option<bool> {
+    let mut last = None;
     for line in raw.trim_start_matches('\u{feff}').lines() {
         let t = line.trim();
         if t.starts_with([';', '#']) {
@@ -419,26 +470,37 @@ pub fn parse_bindings_enabled(raw: &str) -> Option<bool> {
         if let Some((k, v)) = t.split_once('=') {
             if k.trim().eq_ignore_ascii_case("Enabled") {
                 let val = v.split([';', '#']).next().unwrap_or("").trim().to_ascii_lowercase();
-                return Some(val == "1" || val == "true" || val == "on");
+                if let Some(parsed) = match val.as_str() {
+                    "1" | "true" | "on" | "yes" => Some(true),
+                    "0" | "false" | "off" | "no" => Some(false),
+                    _ => None,
+                } {
+                    // VODKA and TrueKeys both honor the LAST `Enabled =` line.
+                    last = Some(parsed);
+                }
             }
         }
     }
-    None
+    last
 }
 
-fn write_bindings_enabled(target: &Path, desired: &str) -> Result<()> {
+/// Ensure `target` (`bindings.ini`) contains exactly one `Enabled = {desired}` line (flat format).
+pub fn ensure_bindings_file_enabled(target: &Path, desired: &str) -> Result<()> {
     let existing = fs::read_to_string(target).unwrap_or_default();
     let newline = if existing.contains("\r\n") { "\r\n" } else { "\n" };
 
     let mut out = Vec::new();
     let mut found = false;
-    for line in existing.lines() {
+    for line in existing.trim_start_matches('\u{feff}').lines() {
         let trimmed = line.trim();
         if !trimmed.starts_with([';', '#']) {
             if let Some((k, _)) = trimmed.split_once('=') {
                 if k.trim().eq_ignore_ascii_case("Enabled") {
-                    out.push(format!("Enabled = {desired}"));
-                    found = true;
+                    if !found {
+                        out.push(format!("Enabled = {desired}"));
+                        found = true;
+                    }
+                    // Drop duplicate Enabled lines so Whitehorse Run.ps1 sees count == 1
                     continue;
                 }
             }
@@ -447,7 +509,6 @@ fn write_bindings_enabled(target: &Path, desired: &str) -> Result<()> {
     }
     if !found {
         if out.is_empty() {
-            out.push("[General]".into());
             out.push(format!("Enabled = {desired}"));
         } else {
             out.insert(0, format!("Enabled = {desired}"));
@@ -459,6 +520,10 @@ fn write_bindings_enabled(target: &Path, desired: &str) -> Result<()> {
     fs::write(target, out.join(newline) + newline)
         .with_context(|| format!("bindings.ini 업데이트 실패: {}", target.display()))?;
     Ok(())
+}
+
+fn write_bindings_enabled(target: &Path, desired: &str) -> Result<()> {
+    ensure_bindings_file_enabled(target, desired)
 }
 
 /// Sync all existing VODKA `bindings.ini` files (`Enabled = 0|1`) when TrueKeys is enabled/disabled.
@@ -582,10 +647,24 @@ pub fn list_builtin_mods_status(vodka_dir: &Path, game_dir: Option<&Path>) -> Ve
     let tk_amd_ok = resolved_game_dir
         .as_deref()
         .is_some_and(|gd| gd.join("amd_fidelityfx_loader_xbox.dll").is_file());
+    let tk_broken = resolved_game_dir
+        .as_deref()
+        .is_some_and(has_broken_truekeys_proxy);
     let (tk_detail, tk_warn) = if tk_hooked {
+        let warn = resolved_game_dir
+            .as_deref()
+            .and_then(read_truekeys_status_problems)
+            .map(|(n, snippet)| {
+                format!("truekeys.ini 파싱 오류 {n}건 감지 — 조작 탭에서 기본/갤산 프리셋 재적용을 권장합니다. ({snippet})")
+            });
         (
             "게임 폴더에 프록시(amd_fidelityfx_loader_xbox.dll) 적용됨 · 조작 탭에서 갤산/기본 프리셋 및 실시간 키 편집 가능".into(),
-            None,
+            warn,
+        )
+    } else if tk_broken {
+        (
+            "프록시 DLL 손상/불일치 감지 · 재설치 필요".into(),
+            Some("amd_fidelityfx_loader_xbox.dll 프록시가 원본과 같거나 필수 파일이 누락되었습니다. '자동 복구' 또는 '켜기'로 재설치해 주세요.".into()),
         )
     } else if has_tk_bin {
         if resolved_game_dir.is_none() {
@@ -682,31 +761,56 @@ pub fn list_builtin_mods_status(vodka_dir: &Path, game_dir: Option<&Path>) -> Ve
         warning: evail_warn,
     });
 
-    // 8. Lucia 회춘모드 (내장 R30.8 + 인런처 원클릭 엔진)
-    let active_lucia_combo = resolved_game_dir
+    // 8. 루시아 외형모드 — Whitehorse (내장 v1.0.19)
+    let orig_gd_for_lucia = crate::lucia::resolve_original_game_dir(vodka_dir, game_dir);
+    let legacy_lucia_list: Vec<String> = orig_gd_for_lucia
         .as_deref()
-        .filter(|gd| gd.join("R30-verified.txt").is_file())
-        .and_then(|gd| gd.file_name().and_then(|n| n.to_str()).map(str::to_string));
-    let lucia_detail = if let Some(ref combo) = active_lucia_combo {
-        format!("적용 중: {combo} · '회춘모드 설정 · 설치'에서 조합 변경 또는 원본 복구 가능")
+        .map(crate::lucia::list_legacy_lucia_folders)
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|p| p.file_name().and_then(|n| n.to_str()).map(str::to_string))
+        .collect();
+    let active_whitehorse = resolved_game_dir
+        .as_deref()
+        .is_some_and(crate::lucia::is_whitehorse_dir);
+    let active_legacy_lucia = resolved_game_dir
+        .as_deref()
+        .and_then(|gd| gd.file_name().and_then(|n| n.to_str()))
+        .is_some_and(crate::lucia::is_legacy_lucia_folder_name);
+    let lucia_detail = if active_whitehorse {
+        format!(
+            "적용 중: Whitehorse {} · '외형모드 설정 · 설치'에서 재적용 또는 원본 복구 가능",
+            crate::lucia::WHITEHORSE_VERSION
+        )
+    } else if active_legacy_lucia {
+        "구버전 루시아 회춘모드 적용 중 · Whitehorse 설치 전 회춘모드를 먼저 삭제해 주세요.".into()
     } else {
-        "런처 내장 완료 (외부 설치기 불필요) · '회춘모드 설정 · 설치'에서 미리보기 확인 후 원클릭 설치 가능".into()
+        format!(
+            "런처 내장 완료 (Whitehorse {}) · '외형모드 설정 · 설치'에서 원클릭 설치 또는 전용 설치기 실행 가능",
+            crate::lucia::WHITEHORSE_VERSION
+        )
     };
+    let lucia_warn = if !legacy_lucia_list.is_empty() || active_legacy_lucia {
+        Some("구버전 루시아 회춘모드가 남아 있습니다. Whitehorse와 호환되지 않으므로 먼저 삭제해 주세요.".into())
+    } else {
+        None
+    };
+    let lucia_ver = reg
+        .mods
+        .get("lucia")
+        .map(|r| r.version.clone())
+        .filter(|v| !v.contains("R30.8") && !v.contains("r30.8"))
+        .unwrap_or_else(|| crate::lucia::WHITEHORSE_VERSION.to_string());
     list.push(BuiltinModStatus {
         id: "lucia".into(),
-        name: "Lucia 회춘모드 (런처 내장)".into(),
+        name: "루시아 외형모드 (Whitehorse)".into(),
         category: "외형".into(),
         installed: true,
-        enabled: active_lucia_combo.is_some(),
-        version: Some(
-            reg.mods
-                .get("lucia")
-                .map(|r| r.version.clone())
-                .unwrap_or_else(|| "v0.9 R30.8".into()),
-        ),
+        enabled: active_whitehorse,
+        version: Some(lucia_ver),
         repo: None,
         detail: lucia_detail,
-        warning: None,
+        warning: lucia_warn,
     });
 
     list
@@ -722,7 +826,7 @@ pub fn find_lucia_exe(dir: &Path) -> Option<PathBuf> {
                 if let Some(name) = p.file_name().and_then(|n| n.to_str()) {
                     let lower = name.to_ascii_lowercase();
                     if lower.ends_with(".exe")
-                        && (lower.contains("lucia") || name.contains("회춘"))
+                        && (lower.contains("whitehorse") || lower.contains("lucia") || name.contains("회춘"))
                     {
                         return Some(p);
                     }
@@ -794,6 +898,152 @@ pub fn find_lucia_exe(dir: &Path) -> Option<PathBuf> {
 }
 
 /// Run comprehensive conflict check across all installed mods & loaders.
+pub fn parse_truekeys_status_problems(raw: &str) -> u32 {
+    for line in raw.trim_start_matches('\u{feff}').lines() {
+        let t = line.trim().to_ascii_lowercase();
+        let rest = if let Some(r) = t.strip_prefix("problems") {
+            r.trim_start_matches(|c: char| c.is_ascii_whitespace() || c == ':' || c == '=')
+        } else if let Some(idx) = t.find("problems") {
+            t[idx + "problems".len()..].trim_start_matches(|c: char| c.is_ascii_whitespace() || c == ':' || c == '=')
+        } else {
+            continue;
+        };
+        let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
+        if let Ok(n) = digits.parse::<u32>() {
+            return n;
+        }
+    }
+    0
+}
+
+pub fn read_truekeys_status_problems(game_dir: &Path) -> Option<(u32, String)> {
+    let raw = fs::read_to_string(game_dir.join("truekeys-status.txt")).ok()?;
+    let n = parse_truekeys_status_problems(&raw);
+    if n > 0 {
+        let snippet: String = raw.trim().replace(['\r', '\n'], " ").chars().take(240).collect();
+        Some((n, snippet))
+    } else {
+        None
+    }
+}
+
+fn find_active_vise_mnk_paths(vodka_dir: &Path) -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    for cand in [
+        vodka_dir.join("plugins").join("vise-mnk.asi"),
+        vodka_dir.join("mods").join("vise-mnk.asi"),
+    ] {
+        if cand.is_file() {
+            found.push(cand);
+        }
+    }
+    found
+}
+
+fn config_bindings_points_to_truekeys(vodka_dir: &Path) -> bool {
+    let mut candidates = Vec::new();
+    if let Ok(p) = crate::extras::skuza_config_path() {
+        candidates.push(p);
+    }
+    candidates.push(vodka_dir.join("launcher-config.json"));
+    for cfg in candidates {
+        if let Some(b) = read_config_json_path_field(&cfg, "bindings") {
+            if Path::new(&b)
+                .file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.eq_ignore_ascii_case("truekeys.ini"))
+            {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn config_has_raw_mouse_thread_true() -> bool {
+    let Ok(cfg_path) = crate::extras::skuza_config_path() else {
+        return false;
+    };
+    let Ok(raw) = fs::read_to_string(cfg_path) else {
+        return false;
+    };
+    let Ok(val) = serde_json::from_str::<serde_json::Value>(raw.trim_start_matches('\u{feff}')) else {
+        return false;
+    };
+    val.get("launch")
+        .and_then(|l| l.get("rawMouseThread"))
+        .and_then(serde_json::Value::as_bool)
+        == Some(true)
+}
+
+fn clear_truekeys_bindings_path(vodka_dir: &Path) -> Result<bool> {
+    let mut changed = false;
+    let mut candidates = Vec::new();
+    if let Ok(p) = crate::extras::skuza_config_path() {
+        candidates.push(p);
+    }
+    let local_cfg = vodka_dir.join("launcher-config.json");
+    if local_cfg.is_file() {
+        candidates.push(local_cfg);
+    }
+    for cfg in candidates {
+        if !cfg.is_file() {
+            continue;
+        }
+        let Ok(raw) = fs::read_to_string(&cfg) else {
+            continue;
+        };
+        let Ok(mut val) = serde_json::from_str::<serde_json::Value>(raw.trim_start_matches('\u{feff}')) else {
+            continue;
+        };
+        let points_tk = val
+            .get("paths")
+            .and_then(|p| p.get("bindings"))
+            .and_then(|v| v.as_str())
+            .is_some_and(|b| {
+                Path::new(b.trim())
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|n| n.eq_ignore_ascii_case("truekeys.ini"))
+            });
+        if points_tk {
+            if let Some(paths_obj) = val.get_mut("paths").and_then(|p| p.as_object_mut()) {
+                paths_obj.remove("bindings");
+                fs::write(&cfg, serde_json::to_string_pretty(&val)?)
+                    .with_context(|| format!("launcher-config.json 수정 실패: {}", cfg.display()))?;
+                changed = true;
+            }
+        }
+    }
+    Ok(changed)
+}
+
+fn disable_raw_mouse_thread_config() -> Result<bool> {
+    let Ok(cfg_path) = crate::extras::skuza_config_path() else {
+        return Ok(false);
+    };
+    if !cfg_path.is_file() {
+        return Ok(false);
+    }
+    let raw = fs::read_to_string(&cfg_path)?;
+    let mut val: serde_json::Value = serde_json::from_str(raw.trim_start_matches('\u{feff}'))?;
+    let is_true = val
+        .get("launch")
+        .and_then(|l| l.get("rawMouseThread"))
+        .and_then(serde_json::Value::as_bool)
+        == Some(true);
+    if !is_true {
+        return Ok(false);
+    }
+    if let Some(launch_obj) = val.get_mut("launch").and_then(|l| l.as_object_mut()) {
+        launch_obj.insert("rawMouseThread".to_string(), serde_json::Value::Bool(false));
+        fs::write(&cfg_path, serde_json::to_string_pretty(&val)?)
+            .with_context(|| format!("launcher-config.json 수정 실패: {}", cfg_path.display()))?;
+        return Ok(true);
+    }
+    Ok(false)
+}
+
 pub fn check_mod_conflicts(
     vodka_dir: &Path,
     game_dir: Option<&Path>,
@@ -835,8 +1085,28 @@ pub fn check_mod_conflicts(
         }
     }
 
-    // 2. TrueKeys hooked in game_dir while any bindings.ini has Enabled != 0 or truekeys.ini lacks vodka = on
+    // 2. TrueKeys diagnostics (proxy integrity, bindings path, vise-mnk, rawMouseThread, status errors)
+    if config_bindings_points_to_truekeys(vodka_dir) {
+        issues.push(ModConflictItem {
+            severity: "error".into(),
+            code: "TRUEKEYS_BINDINGS_PATH_CONFLICT".into(),
+            title: "launcher-config.json이 truekeys.ini를 bindings로 오지정".into(),
+            detail: "paths.bindings가 truekeys.ini를 가리키면 VODKA가 파싱 오류로 충돌하거나 키마가 망가집니다. 자동 복구로 경로를 초기화하세요.".into(),
+            auto_fixable: true,
+        });
+    }
+
     if let Some(gd) = resolved_gd.as_deref() {
+        if has_broken_truekeys_proxy(gd) {
+            issues.push(ModConflictItem {
+                severity: "error".into(),
+                code: "TRUEKEYS_PROXY_BROKEN".into(),
+                title: "TrueKeys 프록시 DLL 손상 또는 누락".into(),
+                detail: "amd_fidelityfx_loader_xbox.dll이 원본과 동일하거나 필수 프록시/아이콘 파일이 빠져 TrueKeys가 로드되지 않습니다.".into(),
+                auto_fixable: true,
+            });
+        }
+
         if is_truekeys_hooked_in_game_dir(gd) {
             let mut enabled_files = Vec::new();
             for p in collect_bindings_ini_paths(vodka_dir, Some(gd), data_dir) {
@@ -874,10 +1144,74 @@ pub fn check_mod_conflicts(
                     auto_fixable: true,
                 });
             }
+
+            let vise_mnk = find_active_vise_mnk_paths(vodka_dir);
+            if !vise_mnk.is_empty() {
+                let names: Vec<String> = vise_mnk
+                    .iter()
+                    .map(|p| p.to_string_lossy().to_string())
+                    .collect();
+                issues.push(ModConflictItem {
+                    severity: "error".into(),
+                    code: "TRUEKEYS_VISE_MNK_CONFLICT".into(),
+                    title: "TrueKeys ↔ vise-mnk.asi 키마 충돌".into(),
+                    detail: format!(
+                        "VISE 내장 키마 플러그인(vise-mnk.asi)이 켜져 있어 TrueKeys 입력과 충돌합니다: {}",
+                        names.join(", ")
+                    ),
+                    auto_fixable: true,
+                });
+            }
+
+            if config_has_raw_mouse_thread_true() {
+                issues.push(ModConflictItem {
+                    severity: "warn".into(),
+                    code: "TRUEKEYS_RAW_MOUSE_THREAD_CONFLICT".into(),
+                    title: "rawMouseThread 옵션과 TrueKeys 충돌".into(),
+                    detail: "launch.rawMouseThread가 켜져 있으면 VODKA 전용 스레드가 WM_INPUT을 가로채 TrueKeys 마우스가 멈출 수 있습니다.".into(),
+                    auto_fixable: true,
+                });
+            }
+
+            if let Some((n, snippet)) = read_truekeys_status_problems(gd) {
+                issues.push(ModConflictItem {
+                    severity: "warn".into(),
+                    code: "TRUEKEYS_STATUS_PROBLEMS".into(),
+                    title: format!("truekeys.ini 파싱 오류 {n}건 감지"),
+                    detail: format!(
+                        "게임 폴더 truekeys-status.txt에 문제가 기록되었습니다. 조작 탭에서 기본/갤산 프리셋을 다시 적용하세요. ({snippet})"
+                    ),
+                    auto_fixable: false,
+                });
+            }
         }
     }
 
-    // 3. Vice-Kor-Sub installed without VISE
+    // 3. Legacy Lucia 회춘모드 vs Whitehorse incompatibility
+    if let Some(orig_gd) = crate::lucia::resolve_original_game_dir(vodka_dir, game_dir) {
+        let legacy = crate::lucia::list_legacy_lucia_folders(&orig_gd);
+        if !legacy.is_empty() {
+            let st = crate::lucia::get_lucia_status(vodka_dir, game_dir);
+            let names: Vec<String> = legacy
+                .iter()
+                .filter_map(|p| p.file_name().and_then(|n| n.to_str()).map(str::to_string))
+                .collect();
+            let can_autofix = st.whitehorse_installed || st.whitehorse_active;
+            issues.push(ModConflictItem {
+                severity: "warn".into(),
+                code: "WHITEHORSE_LEGACY_LUCIA_CONFLICT".into(),
+                title: "구버전 루시아 회춘모드 감지 (Whitehorse 비호환)".into(),
+                detail: format!(
+                    "Whitehorse {ver}는 루시아 회춘모드와 호환되지 않습니다: {}. 외형모드 탭에서 먼저 회춘모드를 삭제해 주세요.",
+                    names.join(", "),
+                    ver = crate::lucia::WHITEHORSE_VERSION
+                ),
+                auto_fixable: can_autofix,
+            });
+        }
+    }
+
+    // 4. Vice-Kor-Sub installed without VISE
     if vodka_dir
         .join("plugins")
         .join("ViceSubNative.asi")
@@ -894,7 +1228,7 @@ pub fn check_mod_conflicts(
         });
     }
 
-    // 4. Evail Speedometer version mismatch
+    // 5. Evail Speedometer version mismatch
     if vodka_dir.join("evail.bin").is_file() && vodka_dir.join("vodka.exe.original").is_file() {
         let reg = load_registry(vodka_dir);
         if let (Some(vv), Some(rec)) = (
@@ -930,9 +1264,47 @@ pub fn auto_fix_mod_conflicts(
     if !moved.is_empty() {
         actions.push(format!("중복 파일 격리 완료: {}", moved.join(", ")));
     }
+
+    if clear_truekeys_bindings_path(vodka_dir)? {
+        actions.push("launcher-config.json의 paths.bindings(truekeys.ini 오지정) 초기화 완료".into());
+    }
+
     let resolved_gd = resolve_game_dir(vodka_dir, game_dir);
     if let Some(gd) = resolved_gd.as_deref() {
+        if has_broken_truekeys_proxy(gd) {
+            let has_bin = vodka_dir.join("truekeys.exe").is_file()
+                && (vodka_dir.join("truekeys.dll").is_file()
+                    || vodka_dir.join("truekeys.dll.disabled").is_file());
+            if has_bin && !crate::mod_updater::is_game_or_vodka_running() {
+                let msg = crate::mod_keybinds::run_truekeys_cli_install(vodka_dir, gd, data_dir)?;
+                actions.push(format!("손상된 TrueKeys 프록시 자동 재설치: {msg}"));
+            }
+        }
+
         if is_truekeys_hooked_in_game_dir(gd) {
+            if disable_raw_mouse_thread_config()? {
+                actions.push("launch.rawMouseThread를 꺼서 TrueKeys WM_INPUT 수신을 복구했습니다.".into());
+            }
+
+            let vise_mnk = find_active_vise_mnk_paths(vodka_dir);
+            if !vise_mnk.is_empty() {
+                let disabled_dir = vodka_dir.join("plugins").join(".disabled");
+                fs::create_dir_all(&disabled_dir)?;
+                for p in vise_mnk {
+                    let fname = p
+                        .file_name()
+                        .map(|n| n.to_string_lossy().to_string())
+                        .unwrap_or_else(|| "vise-mnk.asi".into());
+                    let dst = disabled_dir.join(&fname);
+                    if dst.is_file() {
+                        let _ = fs::remove_file(&dst);
+                    }
+                    fs::rename(&p, &dst)
+                        .with_context(|| format!("{} 비활성화 실패", p.display()))?;
+                    actions.push(format!("충돌 플러그인 비활성화: {fname} → plugins/.disabled/"));
+                }
+            }
+
             let msg = sync_vodka_bindings_for_truekeys(vodka_dir, Some(gd), data_dir, true)?;
             actions.push(msg);
 
@@ -941,18 +1313,29 @@ pub fn auto_fix_mod_conflicts(
                 if let Ok(raw) = fs::read_to_string(&tk_ini) {
                     if !truekeys_has_vodka_on(&raw) {
                         let fixed = ensure_truekeys_vodka_on(&raw);
-                        fs::write(&tk_ini, fixed)
+                        fs::write(&tk_ini, &fixed)
                             .with_context(|| format!("truekeys.ini vodka = on 적용 실패: {}", tk_ini.display()))?;
-                        let _ = fs::write(
-                            vodka_dir.join("truekeys.ini.slvk_backup"),
-                            fs::read(&tk_ini).unwrap_or_default(),
-                        );
+                        let _ = fs::write(vodka_dir.join("truekeys.ini.slvk_backup"), &fixed);
                         actions.push(format!("truekeys.ini vodka = on 자동 적용됨 ({})", tk_ini.display()));
                     }
                 }
             }
         }
     }
+
+    if let Some(orig_gd) = crate::lucia::resolve_original_game_dir(vodka_dir, game_dir) {
+        let legacy = crate::lucia::list_legacy_lucia_folders(&orig_gd);
+        if !legacy.is_empty() {
+            let st = crate::lucia::get_lucia_status(vodka_dir, game_dir);
+            if (st.whitehorse_installed || st.whitehorse_active)
+                && !crate::mod_updater::is_game_or_vodka_running()
+            {
+                let msg = crate::lucia::remove_legacy_lucia_mods(vodka_dir, game_dir)?;
+                actions.push(msg);
+            }
+        }
+    }
+
     if actions.is_empty() {
         actions.push("자동 복구가 필요한 충돌이 없습니다.".into());
     }

@@ -1110,11 +1110,13 @@ function init(): void {
   setupSidebarCollapse();
   setupWindowControls();
   setupTabs();
-  graphicsCtrl = setupGraphics(showToast, askConfirm, () => {
+  const resolveEffectiveDataDir = (): string | null => {
+    if (currentStatus?.data_dir) return currentStatus.data_dir;
     const saveDir = getActiveSaveDir();
     if (!saveDir) return null;
-    return saveDir.replace(/[\\/]7952987A[\\/]?$/i, '');
-  });
+    return saveDir.replace(/[\\/]7952987A(?:[\\/]saves)?[\\/]?$/i, '');
+  };
+  graphicsCtrl = setupGraphics(showToast, askConfirm, resolveEffectiveDataDir);
   kbmCtrl = setupKbm({
     getVodkaDir: () => currentStatus?.vodka_dir ?? null,
     showToast,
@@ -1158,11 +1160,7 @@ function init(): void {
   slvkOverhaul = setupSlvkOverhaul({
     getVodkaDir: () => currentStatus?.vodka_dir ?? null,
     getGameDir: () => cachedGameDir,
-    getDataDir: () => {
-      const saveDir = getActiveSaveDir();
-      if (!saveDir) return null;
-      return saveDir.replace(/[\\/]7952987A[\\/]?$/i, '');
-    },
+    getDataDir: resolveEffectiveDataDir,
     toast: (msg) => showToast(msg),
     refreshAll: async () => { await refreshStatus(currentStatus?.vodka_dir ?? null); },
   });

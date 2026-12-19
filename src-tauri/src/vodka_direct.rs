@@ -335,7 +335,9 @@ const MANAGED_LARP_ENV_KEYS: &[&str] = &[
     "LARP_FSR_PATH",
     "LARP_XESS_PATH",
     "LARP_STREAMLINE_DIR",
+    "LARP_MNK",
     "LARP_MNK_BINDINGS",
+    "LARP_MOUSE_RAW_THREAD",
     "LARP_OVERLAY_THEME",
     "LARP_XESS_FG",
     "LARP_MFG_UNLOCKER",
@@ -559,14 +561,10 @@ fn different_loaders(game_dir: &Path) -> bool {
     false
 }
 
-/// VODKA v0.8.1 environment.rs: TrueKeys requires WM_INPUT on the game window.
-fn apply_truekeys_compat(cmd: &mut Command, game_dir: &Path) {
-    if std::env::var_os("LARP_MOUSE_RAW_THREAD").is_some() {
-        return;
-    }
-    if game_dir.join("truekeys.ini").is_file() && different_loaders(game_dir) {
-        cmd.env("LARP_MOUSE_RAW_THREAD", "0");
-    }
+/// VODKA v0.8.1 environment.rs: TrueKeys requires WM_INPUT on the game window
+/// and VODKA's own MnK layer disabled (LARP_MNK=0).
+fn is_truekeys_active(game_dir: &Path) -> bool {
+    game_dir.join("truekeys.ini").is_file() && different_loaders(game_dir)
 }
 
 fn detect_nvidia_arch() -> Option<&'static str> {
@@ -775,14 +773,27 @@ fn resolve_mfg_unlocker(vodka_dir: &Path, game_dir: Option<&Path>, config: &Valu
     None
 }
 
-fn resolve_bindings_file(vodka_dir: &Path, game_dir: Option<&Path>, data_dir: &Path, config: &Value) -> Option<PathBuf> {
+fn resolve_bindings_file(
+    vodka_dir: &Path,
+    game_dir: Option<&Path>,
+    data_dir: &Path,
+    config: &Value,
+) -> Option<PathBuf> {
     if let Some(custom) = cfg_str(config, "paths", "bindings") {
         let p = PathBuf::from(custom);
-        if p.is_file() {
+        let is_tk = p
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| n.eq_ignore_ascii_case("truekeys.ini"));
+        if !is_tk && p.is_file() {
             return Some(p);
         }
     }
-    for dir in [game_dir, Some(vodka_dir), Some(data_dir)].into_iter().flatten() {
+    let larp_dir = data_dir.join("larp");
+    for dir in [game_dir, Some(vodka_dir), Some(data_dir), Some(larp_dir.as_path())]
+        .into_iter()
+        .flatten()
+    {
         let p = dir.join("bindings.ini");
         if p.is_file() {
             return Some(p);
@@ -824,7 +835,10 @@ pub fn launch_vodka_direct(app: &tauri::AppHandle, vodka_dir: &Path, config: &Va
     clear_managed_larp_envs(&mut cmd);
     cmd.env("LARP_LOG", "info").env("NO_COLOR", "1");
 
-    let game_dir = cfg_str(config, "paths", "gameDir").map(PathBuf::from);
+    let game_dir = crate::mod_registry::resolve_game_dir(
+        vodka_dir,
+        cfg_str(config, "paths", "gameDir").map(Path::new),
+    );
     let data_dir = cfg_str(config, "paths", "dataDir")
         .map(PathBuf::from)
         .unwrap_or_else(|| vodka_appdata_root().join("data"));
@@ -999,10 +1013,22 @@ pub fn launch_vodka_direct(app: &tauri::AppHandle, vodka_dir: &Path, config: &Va
     } else {
         cmd.env_remove("LARP_RAIN_FIX");
     }
-    if cfg_bool(config, "launch", "rawMouseThread") == Some(true) {
+    let truekeys_active = game_dir.as_deref().is_some_and(is_truekeys_active);
+    if truekeys_active {
+        let _ = crate::mod_registry::sync_vodka_bindings_for_truekeys(
+            vodka_dir,
+            game_dir.as_deref(),
+            Some(&data_dir),
+            true,
+        );
+        cmd.env("LARP_MNK", "0")
+            .env("LARP_MOUSE_RAW_THREAD", "0");
+        push_live_log(
+            "[INFO] TrueKeys 감지됨: LARP_MNK=0 · LARP_MOUSE_RAW_THREAD=0 자동 적용 (VODKA 키마 충돌 및 마우스 스레드 가로채기 방지)"
+                .into(),
+        );
+    } else if cfg_bool(config, "launch", "rawMouseThread") == Some(true) {
         cmd.env("LARP_MOUSE_RAW_THREAD", "1");
-    } else if let Some(ref gd) = game_dir {
-        apply_truekeys_compat(&mut cmd, gd);
     }
     if cfg_bool(config, "launch", "disableEvail") == Some(true) {
         cmd.env("LARP_EVAIL", "0");
