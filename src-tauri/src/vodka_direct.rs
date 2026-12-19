@@ -791,7 +791,7 @@ pub fn launch_vodka_direct(app: &tauri::AppHandle, vodka_dir: &Path, config: &Va
     Ok(pid)
 }
 
-fn find_vodka_pids() -> Vec<u32> {
+pub(crate) fn find_vodka_pids() -> Vec<u32> {
     let Ok(out) = hidden_cmd("tasklist", &["/FI", "IMAGENAME eq vodka.exe", "/NH"]).output() else {
         return Vec::new();
     };
