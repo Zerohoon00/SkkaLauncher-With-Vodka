@@ -1110,7 +1110,11 @@ function init(): void {
   setupSidebarCollapse();
   setupWindowControls();
   setupTabs();
-  graphicsCtrl = setupGraphics(showToast, askConfirm);
+  graphicsCtrl = setupGraphics(showToast, askConfirm, () => {
+    const saveDir = getActiveSaveDir();
+    if (!saveDir) return null;
+    return saveDir.replace(/[\\/]7952987A[\\/]?$/i, '');
+  });
   kbmCtrl = setupKbm({
     getVodkaDir: () => currentStatus?.vodka_dir ?? null,
     showToast,

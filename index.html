@@ -343,6 +343,25 @@
                 ⚠ VODKA 공식 런처(vodka-launcher.exe)가 실행 중이라 설정 충돌 방지를 위해 저장이 잠겨 있어요. 런처를 종료한 뒤 다시 시도해 주세요.
               </div>
 
+              <div class="gfx-profiles-bar" aria-label="공유 프로파일">
+                <div class="gfx-profiles-main">
+                  <label class="gfx-profiles-label" for="gfx-profile-select">프로파일</label>
+                  <select id="gfx-profile-select" class="gfx-profile-select" aria-label="활성 프로파일 선택">
+                    <option value="Default">Default</option>
+                  </select>
+                  <button type="button" id="btn-profile-new" class="btn btn-soft btn-sm">새로 저장</button>
+                  <button type="button" id="btn-profile-rename" class="btn btn-soft btn-sm" disabled>이름 변경</button>
+                  <button type="button" id="btn-profile-delete" class="btn btn-danger-soft btn-sm" disabled>삭제</button>
+                  <button type="button" id="btn-profile-export" class="btn btn-soft btn-sm" title="공식 VODKA v0.8.1 호환 JSON으로 내보내기">공유 내보내기</button>
+                  <button type="button" id="btn-profile-import" class="btn btn-soft btn-sm" title="공식 VODKA / SLVK 프로파일 JSON 가져오기">공유 가져오기</button>
+                </div>
+                <div id="gfx-profile-editor" class="gfx-profile-editor hidden">
+                  <input id="gfx-profile-name-input" type="text" maxlength="40" placeholder="프로파일 이름 (예: 화질 우선, 60프레임)" autocomplete="off" />
+                  <button type="button" id="btn-profile-editor-ok" class="btn btn-primary btn-sm">확인</button>
+                  <button type="button" id="btn-profile-editor-cancel" class="btn btn-ghost btn-sm">취소</button>
+                </div>
+              </div>
+
               <div class="gfx-subtabs" role="tablist" aria-label="그래픽 설정 분류">
                 <button type="button" class="gfx-subtab active" data-gfx-tab="display" aria-selected="true">디스플레이 · DLSS</button>
                 <button type="button" class="gfx-subtab" data-gfx-tab="ingame" aria-selected="false">인게임 그래픽</button>

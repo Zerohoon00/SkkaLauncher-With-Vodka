@@ -2698,7 +2698,24 @@ fn open_url(url: String) -> Result<(), String> {
     mods::open_url(&url).map_err(|e| e.to_string())
 }
 
-// --- Phase 1: VODKA 0.7.7 Shareable Profiles ---
+// --- VODKA v0.7.7 / v0.8.1 Shareable Profiles ---
+fn resolve_profile_data_dir(data_dir: &str) -> PathBuf {
+    let trimmed = data_dir.trim();
+    if !trimmed.is_empty() {
+        PathBuf::from(trimmed)
+    } else {
+        resolve_data_dir(&load_skuza_config())
+    }
+}
+
+fn ensure_vodka_launcher_closed() -> Result<(), String> {
+    if settings_ini::is_vodka_launcher_running() {
+        Err("vodka-launcher.exe가 실행 중이에요. VODKA 런처를 종료한 뒤 다시 시도해 주세요.".into())
+    } else {
+        Ok(())
+    }
+}
+
 #[tauri::command]
 fn list_vodka_profiles() -> Result<profiles::ProfilesState, String> {
     profiles::list_profiles().map_err(|e| e.to_string())
@@ -2706,34 +2723,42 @@ fn list_vodka_profiles() -> Result<profiles::ProfilesState, String> {
 
 #[tauri::command]
 fn save_vodka_profile(name: String, data_dir: String) -> Result<profiles::ProfilesState, String> {
-    profiles::save_current_as_profile(&name, Path::new(data_dir.trim())).map_err(|e| e.to_string())
+    ensure_vodka_launcher_closed()?;
+    let dd = resolve_profile_data_dir(&data_dir);
+    profiles::save_current_as_profile(&name, &dd).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
 fn switch_vodka_profile(name: String, data_dir: String) -> Result<profiles::ProfilesState, String> {
-    profiles::switch_profile(&name, Path::new(data_dir.trim())).map_err(|e| e.to_string())
+    ensure_vodka_launcher_closed()?;
+    let dd = resolve_profile_data_dir(&data_dir);
+    profiles::switch_profile(&name, &dd).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
 fn rename_vodka_profile(old_name: String, new_name: String) -> Result<profiles::ProfilesState, String> {
+    ensure_vodka_launcher_closed()?;
     profiles::rename_profile(&old_name, &new_name).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
 fn delete_vodka_profile(name: String, data_dir: String) -> Result<profiles::ProfilesState, String> {
-    profiles::delete_profile(&name, Path::new(data_dir.trim())).map_err(|e| e.to_string())
+    ensure_vodka_launcher_closed()?;
+    let dd = resolve_profile_data_dir(&data_dir);
+    profiles::delete_profile(&name, &dd).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
 fn export_vodka_profile(name: String, dest_path: String, data_dir: String) -> Result<String, String> {
-    profiles::export_profile(&name, Path::new(dest_path.trim()), Path::new(data_dir.trim()))
-        .map_err(|e| e.to_string())
+    let dd = resolve_profile_data_dir(&data_dir);
+    profiles::export_profile(&name, Path::new(dest_path.trim()), &dd).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
 fn import_vodka_profile(src_path: String, data_dir: String) -> Result<profiles::ProfilesState, String> {
-    profiles::import_profile(Path::new(src_path.trim()), Path::new(data_dir.trim()))
-        .map_err(|e| e.to_string())
+    ensure_vodka_launcher_closed()?;
+    let dd = resolve_profile_data_dir(&data_dir);
+    profiles::import_profile(Path::new(src_path.trim()), &dd).map_err(|e| e.to_string())
 }
 
 // --- Phase 2 & 3: Unified Built-in Mod Registry, Conflict Guard, GitHub & ZIP Auto-Updater ---

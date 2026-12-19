@@ -4,6 +4,7 @@ import { GFX_META } from "./gfx_meta";
 import { localizeChoice } from "./gfx_labels";
 import { SLIDER_SPECS, createSliderControl, formatSliderIniValue } from "./gfx_sliders";
 import { EXP_CATEGORIES } from "./gfx_categories";
+import { setupProfilesBar } from "./profiles_ui";
 
 export interface IniOption {
   section: string;
@@ -95,7 +96,8 @@ function makeSegToggle(
 
 export function setupGraphics(
   showToast: (msg: string) => void,
-  askConfirm?: (title: string, body: string, okText?: string) => Promise<boolean>
+  askConfirm?: (title: string, body: string, okText?: string) => Promise<boolean>,
+  getDataDir?: () => string | null
 ): GraphicsController {
   let cachedLaunch: Record<string, unknown> = {};
   let cachedIniValues: Record<string, string> = {};
@@ -398,7 +400,11 @@ export function setupGraphics(
     const controls = document.querySelectorAll<HTMLElement>('[id^="gfx-"]');
     for (const el of controls) {
       if (!isFormControl(el)) continue;
-      if (el.id === "gfx-search" || el.id === "gfx-overlay-theme") continue;
+      if (
+        el.id === "gfx-search" ||
+        el.id === "gfx-overlay-theme" ||
+        el.id.startsWith("gfx-profile-")
+      ) continue;
       const key = el.id.slice("gfx-".length);
       if (!key || key.startsWith("ini-") || key.startsWith("exp-")) continue;
       const prevValue = cachedLaunch[key];
@@ -1005,5 +1011,30 @@ export function setupGraphics(
     });
   };
 
-  return { reload: loadAll, focusSetting };
+  const profilesBar = setupProfilesBar({
+    getDataDir: () => getDataDir?.() ?? null,
+    showToast,
+    askConfirm,
+    beforeMutate: async () => {
+      if (saveTimer !== null) {
+        window.clearTimeout(saveTimer);
+        saveTimer = null;
+        await persistAll(false);
+      }
+    },
+    onProfileChanged: async () => {
+      await loadAll();
+      window.dispatchEvent(
+        new CustomEvent("slvk-settings-changed", { detail: { source: "profiles" } })
+      );
+    },
+  });
+
+  return {
+    reload: async () => {
+      await loadAll();
+      await profilesBar.reload();
+    },
+    focusSetting,
+  };
 }

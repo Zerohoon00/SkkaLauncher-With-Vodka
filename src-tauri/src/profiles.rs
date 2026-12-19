@@ -211,27 +211,30 @@ pub fn switch_profile(name: &str, data_dir: &Path) -> Result<ProfilesState> {
         );
     }
 
+    let ini = data_dir.join("7952987A").join("settings.ini");
     if clean.eq_ignore_ascii_case("Default") {
-        // Restore defaults while preserving local/DLC keys
+        // Restore defaults while preserving local/DLC keys and clearing managed settings.ini overrides
         let merged = merge_launch_preserving_local(&current_launch, &json!({}));
         obj.insert("launch".into(), merged);
         obj.insert("activeProfile".into(), Value::String("Default".into()));
+        if ini.is_file() {
+            settings_ini::apply_profile_settings(&ini, &BTreeMap::new())?;
+        }
     } else if let Some(target) = profiles.remove(&clean) {
         if let Some(target_launch) = target.get("launch") {
             let merged = merge_launch_preserving_local(&current_launch, target_launch);
             obj.insert("launch".into(), merged);
         }
+        let mut map = BTreeMap::new();
         if let Some(target_settings) = target.get("settings").and_then(|v| v.as_object()) {
-            let mut map = BTreeMap::new();
             for (k, v) in target_settings {
                 if let Some(s) = v.as_str() {
                     map.insert(k.clone(), s.to_string());
                 }
             }
-            if !map.is_empty() {
-                let ini = data_dir.join("7952987A").join("settings.ini");
-                let _ = settings_ini::save_settings_ini(&ini, &map);
-            }
+        }
+        if ini.is_file() || !map.is_empty() {
+            settings_ini::apply_profile_settings(&ini, &map)?;
         }
         obj.insert("activeProfile".into(), Value::String(clean));
     } else {
@@ -308,9 +311,12 @@ pub fn delete_profile(name: &str, data_dir: &Path) -> Result<ProfilesState> {
             "launch".into(),
             merge_launch_preserving_local(&current_launch, &json!({})),
         );
+        let ini = data_dir.join("7952987A").join("settings.ini");
+        if ini.is_file() {
+            settings_ini::apply_profile_settings(&ini, &BTreeMap::new())?;
+        }
     }
     save_vodka_config_json(&path, &cfg)?;
-    let _ = data_dir;
     list_profiles()
 }
 

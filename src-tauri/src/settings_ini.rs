@@ -240,6 +240,246 @@ pub fn save_settings_ini(path: &Path, values: &BTreeMap<String, String>) -> Resu
     Ok(())
 }
 
+fn is_managed_setting_key(key: &str) -> bool {
+    matches!(
+        key.to_ascii_lowercase().as_str(),
+        "display_mode"
+            | "hdr"
+            | "hdr_peak_brightness"
+            | "hdr_black_level"
+            | "hdr_brightness"
+            | "hdr_paper_white"
+            | "frame_rate"
+            | "upscaler"
+            | "upscaler_mode"
+            | "upscaler_sharpening"
+            | "upscaler_sharpener"
+            | "ray_reconstruction"
+            | "neural_rendering"
+            | "neural_rendering_scale"
+            | "frame_generation"
+            | "frame_generator"
+            | "reflex"
+            | "frame_warp"
+            | "frame_warp_reach"
+            | "texture_detail"
+            | "depth_of_field"
+            | "first_person"
+            | "first_person_fov"
+            | "vignette"
+            | "aim_vignette"
+            | "dark_edges"
+            | "heat_haze"
+            | "draw_scale"
+            | "crowd_density"
+            | "traffic_density"
+            | "scaling_mode"
+            | "taa"
+            | "motion_blur"
+            | "motion_blur_limit"
+            | "motion_blur_scale"
+            | "gamma"
+            | "sync_interval"
+            | "rain_fix"
+            | "panel_scale"
+            | "perf_alerts"
+            | "left_stick_sensitivity"
+            | "left_stick_curve"
+            | "right_stick_sensitivity"
+            | "right_stick_curve"
+            | "desired_fps"
+            | "directional_shadow_quality"
+            | "global_illumination_quality"
+            | "graphics_quality_preset"
+            | "lighting_quality"
+            | "local_shadow_quality"
+            | "mirror_quality"
+            | "particle_quality"
+            | "reflection_quality"
+            | "subsurface_scatter_quality"
+            | "tessellation"
+            | "texture_quality"
+            | "volumetrics_quality"
+            | "water_quality"
+            | "async_compute_enabled"
+            | "alpha_transmission"
+            | "bvh_quality"
+            | "damage_models_enabled"
+            | "decal_quality"
+            | "decoration_resolution_shift"
+            | "deepsurface_quality"
+            | "directional_screen_space_shadow_quality"
+            | "fur_display_quality"
+            | "grass_lod"
+            | "hair_gpu_memory_budget"
+            | "hair_simulation_quality"
+            | "lod_scale"
+            | "tex_lod_scale_global"
+            | "tex_lod_scale_mat_high"
+            | "tex_lod_scale_mat_med"
+            | "tex_lod_scale_mat_low"
+            | "tex_lod_scale_buildings"
+            | "tex_lod_scale_objects"
+            | "tex_lod_scale_hd"
+            | "tex_lod_scale_orphan_hd"
+            | "tex_lod_scale_lod"
+            | "tex_lod_scale_slod1"
+            | "tex_lod_scale_slod2"
+            | "tex_lod_scale_slod3"
+            | "tex_lod_scale_slod4"
+            | "small_cull_threshold"
+            | "max_tex_upgrades_per_frame"
+            | "texture_streaming_quality"
+            | "lens_flares_screen_res_div_exponent"
+            | "ped_max_texture_quality"
+            | "ped_prop_max_texture_quality"
+            | "pom_quality"
+            | "rt_directional_shadows"
+            | "rt_local_shadows"
+            | "rt_lod_light_shadows"
+            | "rt_dynamic_shadows"
+            | "shadow_alpha_shadow_quality"
+            | "shadow_alpha_tinted_shadows"
+            | "shadow_grass_shadows"
+            | "shadow_long_shadows"
+            | "shadow_particle_shadows"
+            | "shadow_soft_shadows"
+            | "sharpen_intensity"
+            | "ssro_sample_count"
+            | "transfer_queues_enabled"
+            | "tree_quality"
+            | "tree_tessellation_enabled"
+            | "imposter_quality"
+            | "vehicle_lod_bias"
+            | "vehicle_max_texture_quality"
+            | "vehicle_hd_count"
+            | "volumetrics_lighting_quality"
+            | "volumetrics_raymarch_resolution_unclamped"
+            | "water_lighting_quality"
+            | "water_reflection_res_x"
+            | "water_reflection_res_y"
+            | "water_reflection_ssr"
+            | "water_simulation_quality"
+            | "water_surface_wave_sim_quality"
+            | "water_tessellation_quality"
+            | "weapon_max_texture_quality"
+            | "world_height_shadow_quality"
+            | "map_msaa"
+            | "vrs_enabled"
+            | "timecycle_quality"
+            | "manual_mip_bias"
+    )
+}
+
+/// Apply a profile's settings snapshot: updates provided keys, removes omitted managed keys,
+/// and preserves comments and unknown/custom lines (VODKA v0.8.1 settings::apply_profile parity).
+pub fn apply_profile_settings(path: &Path, values: &BTreeMap<String, String>) -> Result<()> {
+    let existing = if path.exists() {
+        let mut bak_os = path.as_os_str().to_os_string();
+        bak_os.push(".skka.bak");
+        let _ = fs::copy(path, PathBuf::from(bak_os));
+        fs::read_to_string(path)
+            .with_context(|| format!("Failed to read settings.ini: {}", path.display()))?
+    } else {
+        if let Some(parent) = path.parent() {
+            if !parent.as_os_str().is_empty() {
+                fs::create_dir_all(parent)?;
+            }
+        }
+        String::new()
+    };
+
+    let newline = if existing.contains("\r\n") { "\r\n" } else { "\n" };
+    let content = strip_bom(&existing);
+    let mut kept_lines: Vec<String> = Vec::new();
+    let mut seen_lower: HashSet<String> = HashSet::new();
+    let mut lower_lookup: BTreeMap<String, (&String, &String)> = BTreeMap::new();
+    for (k, v) in values {
+        let trimmed = v.trim();
+        if !trimmed.is_empty() && !trimmed.eq_ignore_ascii_case("default") {
+            lower_lookup.insert(k.to_ascii_lowercase(), (k, v));
+        }
+    }
+
+    for line in content.lines() {
+        let trimmed = line.trim();
+        if !trimmed.is_empty() && strip_comment_prefix(trimmed).is_none() && parse_section_header(trimmed).is_none() {
+            if let Some((raw_key, raw_rest)) = line.split_once('=') {
+                let key_trimmed = raw_key.trim();
+                let key_lower = key_trimmed.to_ascii_lowercase();
+                if let Some((_, new_val)) = lower_lookup.get(&key_lower) {
+                    let indent_len = line.len() - line.trim_start().len();
+                    let indent = &line[..indent_len];
+                    let inline_tail = extract_raw_inline_comment(raw_rest);
+                    let updated = match inline_tail {
+                        Some(tail) => format!("{indent}{key_trimmed} = {new_val} {tail}"),
+                        None => format!("{indent}{key_trimmed} = {new_val}"),
+                    };
+                    kept_lines.push(updated);
+                    seen_lower.insert(key_lower);
+                    continue;
+                }
+                if is_managed_setting_key(&key_lower) {
+                    if let Some(tail) = extract_raw_inline_comment(raw_rest) {
+                        let indent_len = line.len() - line.trim_start().len();
+                        kept_lines.push(format!("{}{tail}", &line[..indent_len]));
+                    }
+                    continue;
+                }
+            }
+        }
+        kept_lines.push(line.to_string());
+    }
+
+    let mut add_picture: Vec<String> = Vec::new();
+    let mut add_untested: Vec<String> = Vec::new();
+    for (lower, (k, v)) in &lower_lookup {
+        if seen_lower.contains(lower) {
+            continue;
+        }
+        let entry = format!("{k} = {v}");
+        if is_untested_key(k) {
+            add_untested.push(entry);
+        } else {
+            add_picture.push(entry);
+        }
+    }
+
+    for (header, additions) in [("[picture]", add_picture), ("[untested]", add_untested)] {
+        if additions.is_empty() {
+            continue;
+        }
+        if let Some(pos) = kept_lines
+            .iter()
+            .rposition(|l| l.trim().eq_ignore_ascii_case(header))
+        {
+            let end = kept_lines[pos + 1..]
+                .iter()
+                .position(|l| l.trim_start().starts_with('['))
+                .map_or(kept_lines.len(), |n| pos + 1 + n);
+            for (offset, entry) in additions.into_iter().enumerate() {
+                kept_lines.insert(end + offset, entry);
+            }
+        } else {
+            if let Some(last) = kept_lines.last() {
+                if !last.trim().is_empty() {
+                    kept_lines.push(String::new());
+                }
+            }
+            kept_lines.push(header.to_string());
+            kept_lines.extend(additions);
+        }
+    }
+
+    let mut result = kept_lines.join(newline);
+    if !result.is_empty() {
+        result.push_str(newline);
+    }
+    fs::write(path, result)
+        .with_context(|| format!("Failed to write settings.ini: {}", path.display()))?;
+    Ok(())
+}
+
 pub fn is_vodka_launcher_running() -> bool {
     #[cfg(windows)]
     {
