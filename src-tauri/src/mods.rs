@@ -578,23 +578,100 @@ pub fn remove_mod(vodka_dir: &str, id: &str) -> Result<String> {
     Ok(removed.name)
 }
 
+pub const EMBEDDED_MENYOO_KO_JSON: &str = include_str!("../assets/menyoo_ko.json");
+
+/// Read Menyoo DX12 `language` strictly from sections honored by upstream (`[ui]`, `[settings]`, or root).
+pub fn read_menyoo_ini_language(ini_path: &Path) -> Option<String> {
+    let content = fs::read_to_string(ini_path).ok()?;
+    let mut section = String::new();
+    let mut from_ui: Option<String> = None;
+    let mut from_other: Option<String> = None;
+    for line in content.trim_start_matches('\u{feff}').lines() {
+        let t = line.trim();
+        if t.is_empty() || t.starts_with([';', '#']) {
+            continue;
+        }
+        if t.starts_with('[') && t.ends_with(']') {
+            section = t[1..t.len() - 1].trim().to_ascii_lowercase();
+            continue;
+        }
+        if let Some((k, v)) = t.split_once('=') {
+            if k.trim().eq_ignore_ascii_case("language") {
+                let val = v.split([';', '#']).next().unwrap_or("").trim();
+                if val.is_empty() {
+                    continue;
+                }
+                if section == "ui" {
+                    from_ui = Some(val.to_string());
+                } else if section.is_empty() || section == "settings" {
+                    from_other = Some(val.to_string());
+                }
+            }
+        }
+    }
+    from_ui.or(from_other)
+}
+
+/// Write `language = <lang>` cleanly under `[ui]` (removing stale `language = ...` lines in other sections).
+pub fn set_menyoo_ini_language(ini_path: &Path, lang: &str) -> Result<()> {
+    let existing = fs::read_to_string(ini_path).unwrap_or_default();
+    let clean = existing.trim_start_matches('\u{feff}');
+    let line_ending = if clean.contains("\r\n") { "\r\n" } else { "\n" };
+
+    let mut lines: Vec<String> = Vec::new();
+    for line in clean.lines() {
+        let t = line.trim();
+        if !t.is_empty() && !t.starts_with([';', '#']) && !t.starts_with('[') {
+            if let Some((k, _)) = t.split_once('=') {
+                if k.trim().eq_ignore_ascii_case("language") {
+                    continue;
+                }
+            }
+        }
+        lines.push(line.to_string());
+    }
+
+    if let Some(ui_idx) = lines
+        .iter()
+        .position(|l| l.trim().eq_ignore_ascii_case("[ui]"))
+    {
+        lines.insert(ui_idx + 1, format!("language = {lang}"));
+    } else {
+        if !lines.is_empty() && !lines.last().is_none_or(|l| l.trim().is_empty()) {
+            lines.push(String::new());
+        }
+        lines.push("[ui]".to_string());
+        lines.push(format!("language = {lang}"));
+    }
+
+    if let Some(parent) = ini_path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let out = lines.join(line_ending) + line_ending;
+    fs::write(ini_path, out)
+        .with_context(|| format!("menyooConfig.ini 저장 실패: {}", ini_path.display()))?;
+    Ok(())
+}
+
 pub fn ensure_menyoo_korean(vodka_dir: &Path, packages_dir: Option<&Path>) -> Result<bool> {
     let mut changed = false;
 
     let menyoo_dir = vodka_dir.join("menyooStuff");
     let lang_dest = menyoo_dir.join("languages").join("ko-KR.json");
+    let needs_lang = !lang_dest.is_file()
+        || fs::metadata(&lang_dest).map(|m| m.len() == 0).unwrap_or(true);
 
-    if !lang_dest.exists() {
-        if let Some(pkg) = packages_dir {
+    if needs_lang {
+        if let Some(parent) = lang_dest.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        let copied_from_pkg = if let Some(pkg) = packages_dir {
             let lang_src = pkg
                 .join("menyoo")
                 .join("menyooStuff")
                 .join("languages")
                 .join("ko-KR.json");
             if lang_src.is_file() {
-                if let Some(parent) = lang_dest.parent() {
-                    fs::create_dir_all(parent)?;
-                }
                 fs::copy(&lang_src, &lang_dest).with_context(|| {
                     format!(
                         "ko-KR.json 복구 실패: {} -> {}",
@@ -602,61 +679,25 @@ pub fn ensure_menyoo_korean(vodka_dir: &Path, packages_dir: Option<&Path>) -> Re
                         lang_dest.display()
                     )
                 })?;
-                changed = true;
+                true
+            } else {
+                false
             }
+        } else {
+            false
+        };
+        if !copied_from_pkg {
+            fs::write(&lang_dest, EMBEDDED_MENYOO_KO_JSON.as_bytes()).with_context(|| {
+                format!("내장 ko-KR.json 기록 실패: {}", lang_dest.display())
+            })?;
         }
+        changed = true;
     }
 
     let ini_path = menyoo_dir.join("menyooConfig.ini");
-    if ini_path.is_file() {
-        let content = fs::read_to_string(&ini_path)
-            .with_context(|| format!("menyooConfig.ini 읽기 실패: {}", ini_path.display()))?;
-        let line_ending = if content.contains("\r\n") { "\r\n" } else { "\n" };
-
-        let mut lines: Vec<String> = content.lines().map(ToOwned::to_owned).collect();
-        let mut found_lang = false;
-        let mut settings_idx: Option<usize> = None;
-        let mut ini_changed = false;
-
-        for (i, line) in lines.iter_mut().enumerate() {
-            let trimmed = line.trim();
-            if trimmed.eq_ignore_ascii_case("[settings]") {
-                settings_idx = Some(i);
-            } else if let Some((k, v)) = trimmed.split_once('=') {
-                if k.trim().eq_ignore_ascii_case("language") {
-                    found_lang = true;
-                    if v.trim() != "ko-KR" {
-                        *line = "language = ko-KR".to_string();
-                        ini_changed = true;
-                    }
-                }
-            }
-        }
-
-        if !found_lang {
-            if let Some(idx) = settings_idx {
-                lines.insert(idx + 1, "language = ko-KR".to_string());
-            } else {
-                if !lines.is_empty() && !lines.last().map(|l| l.is_empty()).unwrap_or(true) {
-                    lines.push(String::new());
-                }
-                lines.push("[settings]".to_string());
-                lines.push("language = ko-KR".to_string());
-            }
-            ini_changed = true;
-        }
-
-        if ini_changed {
-            let mut out = lines.join(line_ending);
-            out.push_str(line_ending);
-            fs::write(&ini_path, out)
-                .with_context(|| format!("menyooConfig.ini 저장 실패: {}", ini_path.display()))?;
-            changed = true;
-        }
-    } else {
-        fs::create_dir_all(&menyoo_dir)?;
-        fs::write(&ini_path, "[settings]\r\nlanguage = ko-KR\r\n")
-            .with_context(|| format!("menyooConfig.ini 생성 실패: {}", ini_path.display()))?;
+    let cur_lang = read_menyoo_ini_language(&ini_path);
+    if cur_lang.as_deref() != Some("ko-KR") {
+        set_menyoo_ini_language(&ini_path, "ko-KR")?;
         changed = true;
     }
 

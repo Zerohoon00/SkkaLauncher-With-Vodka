@@ -14,8 +14,9 @@ use zip::ZipArchive;
 use std::os::windows::process::CommandExt;
 
 use crate::mod_registry::{
-    detect_vodka_version, find_lucia_exe, load_registry, now_unix,
-    quarantine_duplicate_hook_copies, record_mod_install, sync_vodka_bindings_for_truekeys,
+    detect_vodka_version, find_lucia_exe, is_truekeys_hooked_in_game_dir, load_registry,
+    now_unix, quarantine_duplicate_hook_copies, record_mod_install, resolve_game_dir,
+    sync_vodka_bindings_for_truekeys,
 };
 use crate::vice_kor_sub;
 
@@ -219,7 +220,7 @@ pub fn inspect_mod_zip(vodka_dir: &Path, zip_path: &Path) -> Result<ZipInspectRe
     let zip_fname_l = zip_fname.to_ascii_lowercase();
     let version_hint = extract_version_from_filename(&zip_fname);
 
-    // Support .7z archives directly for OptiScaler (official GitHub nightly releases are .7z)
+    // Support .7z archives directly for OptiScaler & Lucia 회춘모드
     if zip_fname_l.ends_with(".7z") {
         if zip_fname_l.contains("optiscaler") {
             return Ok(ZipInspectResult {
@@ -232,13 +233,24 @@ pub fn inspect_mod_zip(vodka_dir: &Path, zip_path: &Path) -> Result<ZipInspectRe
                 can_install: true,
             });
         }
+        if zip_fname_l.contains("lucia") || zip_fname.contains("회춘") {
+            return Ok(ZipInspectResult {
+                detected_id: "lucia".into(),
+                detected_name: "Lucia 회춘모드 (.7z 전용 설치기)".into(),
+                version_hint,
+                entry_count: 1,
+                summary: "tools/Lucia 폴더에 압축 해제 후 관리자 권한으로 전용 설치기 실행 연동".into(),
+                warning: Some("설치기 실행 시 관리자 권한 및 게임 원본 폴더(NTFS 여유 공간 조합당 8GB)가 필요합니다.".into()),
+                can_install: true,
+            });
+        }
         return Ok(ZipInspectResult {
             detected_id: "unknown".into(),
             detected_name: zip_fname,
             version_hint,
             entry_count: 0,
-            summary: ".7z 아카이브는 현재 OptiScaler만 직접 설치를 지원합니다.".into(),
-            warning: Some("OptiScaler가 아닌 모드는 .zip 파일로 선택해 주세요.".into()),
+            summary: ".7z 아카이브는 현재 OptiScaler와 Lucia 회춘모드만 직접 설치를 지원합니다.".into(),
+            warning: Some("다른 모드는 .zip 파일로 선택해 주세요.".into()),
             can_install: false,
         });
     }
@@ -464,6 +476,9 @@ pub fn install_builtin_mod_online(
                 ],
             ),
         };
+        if id == "menyoo" {
+            let _ = crate::mods::ensure_menyoo_korean(vodka_dir, None);
+        }
         let _ = record_mod_install(vodka_dir, id, name, &latest_ver, "github", Some(repo), owned);
         return Ok(format!(
             "{name}({latest_ver}) 원격 설치/업데이트 완료 ({}개 파일)",
@@ -514,6 +529,7 @@ pub fn install_mod_from_zip(
         "kerosene" => install_kerosene_from_zip(vodka_dir, zip_path, info.version_hint.as_deref()),
         "truekeys" => install_truekeys_from_zip(
             vodka_dir,
+            game_dir,
             data_dir,
             zip_path,
             info.version_hint.as_deref(),
@@ -627,10 +643,12 @@ fn install_kerosene_from_zip(
 
 /// Official TrueKeys install rules:
 /// - Copy `truekeys.exe`, `truekeys.dll` beside `vodka.exe`
-/// - Preserve existing `truekeys.ini`
-/// - Automatically set `Enabled = 0` in VODKA `bindings.ini` to avoid KBM conflict
+/// - When `game_dir` (containing `amd_fidelityfx_loader_xbox.dll`) is configured,
+///   automatically run `truekeys.exe --install <game_dir> --vodka` preserving existing `truekeys.ini`
+///   and setting `Enabled = 0` in all VODKA `bindings.ini` files.
 fn install_truekeys_from_zip(
     vodka_dir: &Path,
+    game_dir: Option<&Path>,
     data_dir: Option<&Path>,
     zip_path: &Path,
     version_hint: Option<&str>,
@@ -662,7 +680,6 @@ fn install_truekeys_from_zip(
         bail!("ZIP 내부에서 truekeys.exe / truekeys.dll을 찾지 못했습니다.");
     }
     let _ = fs::remove_file(vodka_dir.join("truekeys.dll.disabled"));
-    let sync_msg = sync_vodka_bindings_for_truekeys(vodka_dir, data_dir, true)?;
 
     let ver = version_hint.unwrap_or("latest");
     let _ = record_mod_install(
@@ -674,8 +691,21 @@ fn install_truekeys_from_zip(
         Some("FiveNine/truekeys"),
         owned,
     );
+
+    let resolved_gd = resolve_game_dir(vodka_dir, game_dir);
+    if let Some(gd) = resolved_gd.as_deref() {
+        if gd.join("amd_fidelityfx_loader_xbox.dll").is_file()
+            || gd.join("amd_fidelityfx_loader_xbox_original.dll").is_file()
+        {
+            let cli_msg = crate::mod_keybinds::run_truekeys_cli_install(vodka_dir, gd, data_dir)?;
+            return Ok(format!("TrueKeys({ver}) 자동 설치 완료 · {cli_msg}"));
+        }
+    }
+
+    let sync_msg = sync_vodka_bindings_for_truekeys(vodka_dir, resolved_gd.as_deref(), data_dir, true)
+        .unwrap_or_default();
     Ok(format!(
-        "TrueKeys({ver}) 설치 완료 (기존 truekeys.ini 보존) · {sync_msg}"
+        "TrueKeys({ver}) 파일 추출 완료 · 게임 원본 폴더(game_scarlett_master.exe + amd_fidelityfx_loader_xbox.dll)를 지정한 뒤 'TrueKeys 켜기'를 눌러 주세요. {sync_msg}"
     ))
 }
 
@@ -847,6 +877,7 @@ fn install_menyoo_from_zip(
     if let Some(bytes) = saved_cfg {
         let _ = fs::write(&cfg_path, bytes);
     }
+    let _ = crate::mods::ensure_menyoo_korean(vodka_dir, None);
 
     let ver = version_hint.unwrap_or("latest");
     let _ = record_mod_install(
@@ -1089,7 +1120,12 @@ pub fn toggle_evail_speedometer(vodka_dir: &Path, enable: bool) -> Result<String
 }
 
 /// Remove a built-in mod cleanly and update `.slvk_mod_registry.json`.
-pub fn remove_builtin_mod(vodka_dir: &Path, data_dir: Option<&Path>, id: &str) -> Result<String> {
+pub fn remove_builtin_mod(
+    vodka_dir: &Path,
+    game_dir: Option<&Path>,
+    data_dir: Option<&Path>,
+    id: &str,
+) -> Result<String> {
     let msg = match id {
         "kerosene" => {
             let mods_dir = vodka_dir.join("mods");
@@ -1102,11 +1138,31 @@ pub fn remove_builtin_mod(vodka_dir: &Path, data_dir: Option<&Path>, id: &str) -
             "Kerosene을 제거했습니다. (공유 ViceHook.dll은 다른 모드를 위해 유지됨)".to_string()
         }
         "truekeys" => {
-            for f in ["truekeys.exe", "truekeys.dll", "truekeys.dll.disabled", "truekeys.ini"] {
+            let resolved_gd = resolve_game_dir(vodka_dir, game_dir);
+            let mut note = String::new();
+            if let Some(gd) = resolved_gd.as_deref() {
+                if is_truekeys_hooked_in_game_dir(gd) {
+                    if let Ok(m) = crate::mod_keybinds::run_truekeys_cli_uninstall(vodka_dir, gd, data_dir) {
+                        note = m;
+                    }
+                }
+                let _ = fs::remove_file(gd.join("truekeys.ini"));
+            }
+            for f in [
+                "truekeys.exe",
+                "truekeys.dll",
+                "truekeys.dll.disabled",
+                "truekeys.ini",
+                "truekeys.ini.slvk_backup",
+            ] {
                 let _ = fs::remove_file(vodka_dir.join(f));
             }
-            let sync = sync_vodka_bindings_for_truekeys(vodka_dir, data_dir, false)
-                .unwrap_or_default();
+            let sync = if note.is_empty() {
+                sync_vodka_bindings_for_truekeys(vodka_dir, resolved_gd.as_deref(), data_dir, false)
+                    .unwrap_or_default()
+            } else {
+                note
+            };
             format!("TrueKeys를 제거했습니다. {sync}")
         }
         "vice_kor_sub" => vice_kor_sub::restore_or_remove(vodka_dir)?,
@@ -1218,8 +1274,8 @@ pub fn install_mod_korean_pack(vodka_dir: &Path, mod_id: &str, file_path: &Path)
             }
             fs::write(&dst, clean_raw)?;
             let cfg = vodka_dir.join("menyooStuff").join("menyooConfig.ini");
-            let _ = set_ini_language(&cfg, "ko-KR", true);
-            Ok("Menyoo DX12 한글 JSON(ko-KR.json) 적용 및 한국어 설정 완료! (업데이트 시 자동 보존)".into())
+            crate::mods::set_menyoo_ini_language(&cfg, "ko-KR")?;
+            Ok("Menyoo DX12 한글 JSON(ko-KR.json) 적용 및 [ui] language = ko-KR 설정 완료! (인게임 Ctrl+F7 즉시 리로드 가능)".into())
         }
         "kerosene" => {
             if ext == "json" || clean_raw.trim_start().starts_with('{') {
@@ -1247,6 +1303,56 @@ pub fn install_mod_korean_pack(vodka_dir: &Path, mod_id: &str, file_path: &Path)
     }
 }
 
+/// One-click application of bundled Korean translation packs for Menyoo DX12 or Kerosene.
+pub fn apply_embedded_korean_pack(vodka_dir: &Path, mod_id: &str) -> Result<String> {
+    match mod_id {
+        "menyoo" => {
+            let lang_dir = vodka_dir.join("menyooStuff").join("languages");
+            fs::create_dir_all(&lang_dir)?;
+            let dst = lang_dir.join("ko-KR.json");
+            let bak = lang_dir.join("ko-KR.json.skka.bak");
+            if dst.is_file() && !bak.is_file() {
+                let _ = fs::copy(&dst, &bak);
+            }
+            fs::write(&dst, crate::mods::EMBEDDED_MENYOO_KO_JSON.as_bytes())
+                .with_context(|| format!("내장 ko-KR.json 저장 실패: {}", dst.display()))?;
+            let cfg = vodka_dir.join("menyooStuff").join("menyooConfig.ini");
+            crate::mods::set_menyoo_ini_language(&cfg, "ko-KR")?;
+            Ok("Menyoo DX12 내장 한글팩(ko-KR.json) 적용 및 [ui] language = ko-KR 설정 완료! (인게임 Ctrl+F7로 즉시 리로드 가능)".into())
+        }
+        "kerosene" => {
+            apply_kerosene_korean_bytes(vodka_dir, EMBEDDED_KEROSENE_KO_INI.as_bytes(), None)?;
+            Ok("Kerosene 내장 한글팩 적용 완료! (ko-KR.ini + zh-CN.ini 미러링 및 language=zh-CN 설정됨 · 인게임 Insert 재로딩 또는 재시작 시 반영)".into())
+        }
+        other => bail!("내장 한글팩 적용을 지원하지 않는 모드입니다: {other}"),
+    }
+}
+
+fn strip_zone_identifiers(root: &Path) {
+    #[cfg(windows)]
+    {
+        let mut stack = vec![root.to_path_buf()];
+        while let Some(cur) = stack.pop() {
+            let Ok(entries) = fs::read_dir(&cur) else {
+                continue;
+            };
+            for e in entries.flatten() {
+                let p = e.path();
+                if p.is_dir() {
+                    stack.push(p);
+                } else {
+                    let ads = format!("{}:Zone.Identifier", p.to_string_lossy());
+                    let _ = fs::remove_file(&ads);
+                }
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = root;
+    }
+}
+
 fn install_lucia_from_zip(
     vodka_dir: &Path,
     zip_path: &Path,
@@ -1258,25 +1364,41 @@ fn install_lucia_from_zip(
     }
     fs::create_dir_all(&target_dir)?;
 
-    let file = fs::File::open(zip_path)?;
-    let mut archive = ZipArchive::new(file)?;
-    let mut count = 0usize;
+    let lower_path = zip_path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
 
-    for i in 0..archive.len() {
-        let mut entry = archive.by_index(i)?;
-        if entry.is_dir() {
-            continue;
+    let mut count = 0usize;
+    if lower_path.ends_with(".7z") {
+        crate::addon_installer::extract_7z_to_dir(zip_path, &target_dir)?;
+        count = 1;
+    } else {
+        let file = fs::File::open(zip_path)?;
+        let mut archive = ZipArchive::new(file)?;
+        for i in 0..archive.len() {
+            let mut entry = archive.by_index(i)?;
+            if entry.is_dir() {
+                continue;
+            }
+            let Some(rel) = entry.enclosed_name().map(|p| p.to_path_buf()) else {
+                continue;
+            };
+            let dst = target_dir.join(rel);
+            if let Some(p) = dst.parent() {
+                fs::create_dir_all(p)?;
+            }
+            let mut out = fs::File::create(&dst)?;
+            io::copy(&mut entry, &mut out)?;
+            count += 1;
         }
-        let Some(rel) = entry.enclosed_name().map(|p| p.to_path_buf()) else {
-            continue;
-        };
-        let dst = target_dir.join(rel);
-        if let Some(p) = dst.parent() {
-            fs::create_dir_all(p)?;
-        }
-        let mut out = fs::File::create(&dst)?;
-        io::copy(&mut entry, &mut out)?;
-        count += 1;
+    }
+
+    strip_zone_identifiers(&target_dir);
+
+    if find_lucia_exe(&target_dir).is_none() {
+        bail!("압축 해제 후 tools/Lucia 폴더에서 Lucia 설치기(.exe)를 찾지 못했습니다. 압축 파일 구성을 확인해 주세요.");
     }
 
     let ver = version_hint.unwrap_or("R30.8");
@@ -1290,20 +1412,79 @@ fn install_lucia_from_zip(
         vec!["tools/Lucia".into()],
     );
     Ok(format!(
-        "Lucia 회춘모드({ver}) 압축 해제 완료 ({count}개 파일) — 이제 'Lucia 설치기 실행' 버튼으로 얼굴·텍스처를 선택해 적용할 수 있습니다."
+        "Lucia 회춘모드({ver}) 압축 해제 완료 ({count}개 항목, 차단 해제 완료) — 이제 '설치기 실행' 버튼으로 관리자 권한 실행 후 얼굴·텍스처를 선택해 적용할 수 있습니다."
     ))
 }
 
+fn is_game_or_vodka_running() -> bool {
+    if !crate::vodka_direct::find_vodka_pids().is_empty() {
+        return true;
+    }
+    #[cfg(windows)]
+    {
+        for proc_name in ["vodka-launcher.exe", "game_scarlett_master.exe"] {
+            let mut cmd = Command::new("tasklist");
+            cmd.args(["/FI", &format!("IMAGENAME eq {proc_name}"), "/NH"]);
+            cmd.creation_flags(CREATE_NO_WINDOW);
+            if let Ok(out) = cmd.output() {
+                let s = String::from_utf8_lossy(&out.stdout).to_ascii_lowercase();
+                if s.contains(&proc_name.to_ascii_lowercase()) {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
 pub fn launch_lucia_installer(vodka_dir: &Path) -> Result<String> {
+    if is_game_or_vodka_running() {
+        bail!("게임(vodka.exe / vodka-launcher.exe / game_scarlett_master.exe)이 실행 중이면 회춘모드 설치기가 차단됩니다. 게임을 완전히 종료한 뒤 다시 실행해 주세요.");
+    }
     let lucia_dir = vodka_dir.join("tools").join("Lucia");
     let Some(exe) = find_lucia_exe(&lucia_dir) else {
-        bail!("Lucia 설치기가 준비되지 않았습니다. 먼저 Lucia ZIP 파일을 업로드해 주세요.");
+        bail!("Lucia 설치기가 준비되지 않았습니다. 먼저 Lucia ZIP/7z 파일을 업로드해 주세요.");
     };
-    Command::new("cmd")
-        .args(["/C", "start", "", &exe.to_string_lossy()])
-        .spawn()
-        .with_context(|| format!("Lucia 설치기 실행 실패: {}", exe.display()))?;
-    Ok(format!("Lucia 설치기를 실행했습니다: {}", exe.display()))
+    let exe_dir = exe
+        .parent()
+        .context("Lucia 설치기 폴더 경로를 확인할 수 없습니다.")?;
+
+    strip_zone_identifiers(exe_dir);
+
+    #[cfg(windows)]
+    {
+        let exe_ps = exe.to_string_lossy().replace('\'', "''");
+        let dir_ps = exe_dir.to_string_lossy().replace('\'', "''");
+        let ps_cmd = format!(
+            "Start-Process -FilePath '{exe_ps}' -WorkingDirectory '{dir_ps}' -Verb RunAs"
+        );
+        let mut cmd = Command::new("powershell");
+        cmd.args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", &ps_cmd]);
+        cmd.creation_flags(CREATE_NO_WINDOW);
+        let out = cmd
+            .output()
+            .with_context(|| format!("Lucia 설치기 관리자 실행 실패: {}", exe.display()))?;
+        if !out.status.success() {
+            let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+            bail!(
+                "Lucia 설치기 관리자 권한 실행이 취소되었거나 실패했습니다: {}",
+                if err.is_empty() {
+                    format!("exit {:?}", out.status.code())
+                } else {
+                    err
+                }
+            );
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        Command::new(&exe)
+            .current_dir(exe_dir)
+            .spawn()
+            .with_context(|| format!("Lucia 설치기 실행 실패: {}", exe.display()))?;
+    }
+
+    Ok("Lucia 설치기를 관리자 권한으로 실행했습니다. 게임 원본 폴더(NTFS, 8GB 여유)를 지정해 적용하세요. 오류 시 tools/Lucia/.../files/R30.log에서 원인을 확인할 수 있습니다.".into())
 }
 
 fn install_custom_asi_from_zip(vodka_dir: &Path, zip_path: &Path) -> Result<String> {

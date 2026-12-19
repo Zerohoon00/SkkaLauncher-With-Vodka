@@ -781,7 +781,12 @@ fn build_status(vodka_dir_override: Option<String>) -> Result<AppStatus> {
         let dxgi_on = dir.join("dxgi.dll").is_file();
         let dxgi_off = dir.join("dxgi.dll.disabled").is_file();
         let menyoo_ver = read_trimmed_file(&dir.join("menyooStuff").join("version.txt"));
-        let menyoo_lang = ini_key_value(&dir.join("menyooStuff").join("menyooConfig.ini"), "language");
+        let raw_menyoo_lang = mods::read_menyoo_ini_language(&dir.join("menyooStuff").join("menyooConfig.ini"));
+        let has_menyoo_ko = dir.join("menyooStuff").join("languages").join("ko-KR.json").is_file();
+        let menyoo_lang = match raw_menyoo_lang.as_deref() {
+            Some(l) if l.eq_ignore_ascii_case("ko-KR") && !has_menyoo_ko => Some("en-US".to_string()),
+            _ => raw_menyoo_lang,
+        };
 
         let d3d12_on = dir.join("d3d12.dll").is_file();
         let d3d12_off = dir.join("d3d12.dll.disabled").is_file();
@@ -1575,18 +1580,13 @@ fn set_optiscaler_option(vodka_dir: String, key: String, value: bool) -> Result<
 fn set_menyoo_language(vodka_dir: String, lang: String) -> Result<String, String> {
     let target = PathBuf::from(vodka_dir.trim());
     let ini_path = target.join("menyooStuff").join("menyooConfig.ini");
-    if let Some(parent) = ini_path.parent() {
-        let _ = fs::create_dir_all(parent);
-    }
-    let content = fs::read_to_string(&ini_path).unwrap_or_default();
-    let mut lines: Vec<String> = content.lines().map(|l| l.to_string()).collect();
-    ensure_ini_key(&mut lines, "settings", "language", &lang);
-    fs::write(&ini_path, format!("{}\r\n", lines.join("\r\n"))).map_err(|e| e.to_string())?;
-    if lang == "ko-KR" {
+    if lang.eq_ignore_ascii_case("ko-KR") {
         let pkg_dir = find_packages_dir();
-        let _ = mods::ensure_menyoo_korean(&target, pkg_dir.as_deref());
+        mods::ensure_menyoo_korean(&target, pkg_dir.as_deref()).map_err(|e| e.to_string())?;
+    } else {
+        mods::set_menyoo_ini_language(&ini_path, &lang).map_err(|e| e.to_string())?;
     }
-    Ok(format!("Menyoo 언어를 {lang}(으)로 바꿨어요."))
+    Ok(format!("Menyoo 언어를 [ui] language = {lang}(으)로 바꿨어요. (인게임 Ctrl+F7 리로드 가능)"))
 }
 
 #[tauri::command]
@@ -2695,20 +2695,35 @@ fn import_vodka_profile(src_path: String, data_dir: String) -> Result<profiles::
 
 // --- Phase 2 & 3: Unified Built-in Mod Registry, Conflict Guard, GitHub & ZIP Auto-Updater ---
 #[tauri::command]
-fn list_builtin_mods(vodka_dir: String) -> Vec<mod_registry::BuiltinModStatus> {
-    mod_registry::list_builtin_mods_status(Path::new(vodka_dir.trim()))
+fn list_builtin_mods(
+    vodka_dir: String,
+    game_dir: Option<String>,
+) -> Vec<mod_registry::BuiltinModStatus> {
+    let gd = game_dir.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(Path::new);
+    mod_registry::list_builtin_mods_status(Path::new(vodka_dir.trim()), gd)
 }
 
 #[tauri::command]
-fn check_mod_conflicts(vodka_dir: String, data_dir: Option<String>) -> Vec<mod_registry::ModConflictItem> {
+fn check_mod_conflicts(
+    vodka_dir: String,
+    game_dir: Option<String>,
+    data_dir: Option<String>,
+) -> Vec<mod_registry::ModConflictItem> {
+    let gd = game_dir.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(Path::new);
     let dd = data_dir.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(Path::new);
-    mod_registry::check_mod_conflicts(Path::new(vodka_dir.trim()), dd)
+    mod_registry::check_mod_conflicts(Path::new(vodka_dir.trim()), gd, dd)
 }
 
 #[tauri::command]
-fn auto_fix_mod_conflicts(vodka_dir: String, data_dir: Option<String>) -> Result<Vec<String>, String> {
+fn auto_fix_mod_conflicts(
+    vodka_dir: String,
+    game_dir: Option<String>,
+    data_dir: Option<String>,
+) -> Result<Vec<String>, String> {
+    let gd = game_dir.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(Path::new);
     let dd = data_dir.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(Path::new);
-    mod_registry::auto_fix_mod_conflicts(Path::new(vodka_dir.trim()), dd).map_err(|e| e.to_string())
+    mod_registry::auto_fix_mod_conflicts(Path::new(vodka_dir.trim()), gd, dd)
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -2786,11 +2801,14 @@ fn toggle_evail_speedometer(vodka_dir: String, enable: bool) -> Result<String, S
 #[tauri::command]
 fn remove_builtin_mod(
     vodka_dir: String,
+    game_dir: Option<String>,
     data_dir: Option<String>,
     id: String,
 ) -> Result<String, String> {
+    let gd = game_dir.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(Path::new);
     let dd = data_dir.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(Path::new);
-    mod_updater::remove_builtin_mod(Path::new(vodka_dir.trim()), dd, &id).map_err(|e| e.to_string())
+    mod_updater::remove_builtin_mod(Path::new(vodka_dir.trim()), gd, dd, &id)
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -2805,6 +2823,12 @@ fn install_mod_korean_pack(
         Path::new(file_path.trim()),
     )
     .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn apply_embedded_korean_pack(vodka_dir: String, mod_id: String) -> Result<String, String> {
+    mod_updater::apply_embedded_korean_pack(Path::new(vodka_dir.trim()), &mod_id)
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -2879,70 +2903,96 @@ fn save_vice_kor_sub_settings(
 #[tauri::command]
 fn get_truekeys_config(
     vodka_dir: String,
+    game_dir: Option<String>,
     data_dir: Option<String>,
 ) -> Result<mod_keybinds::TrueKeysConfigPayload, String> {
+    let gd = game_dir.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(Path::new);
     let dd = data_dir.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(Path::new);
-    mod_keybinds::get_truekeys_config(Path::new(vodka_dir.trim()), dd).map_err(|e| e.to_string())
+    mod_keybinds::get_truekeys_config(Path::new(vodka_dir.trim()), gd, dd)
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
-fn save_truekeys_raw(vodka_dir: String, raw_text: String) -> Result<String, String> {
-    mod_keybinds::save_truekeys_raw(Path::new(vodka_dir.trim()), &raw_text)
+fn save_truekeys_raw(
+    vodka_dir: String,
+    game_dir: Option<String>,
+    raw_text: String,
+) -> Result<String, String> {
+    let gd = game_dir.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(Path::new);
+    mod_keybinds::save_truekeys_raw(Path::new(vodka_dir.trim()), gd, &raw_text)
         .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
 fn apply_truekeys_default_preset(
     vodka_dir: String,
+    game_dir: Option<String>,
     data_dir: Option<String>,
 ) -> Result<String, String> {
+    let gd = game_dir.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(Path::new);
     let dd = data_dir.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(Path::new);
-    mod_keybinds::apply_truekeys_default_preset(Path::new(vodka_dir.trim()), dd)
+    mod_keybinds::apply_truekeys_default_preset(Path::new(vodka_dir.trim()), gd, dd)
         .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
-fn apply_truekeys_gall_preset(vodka_dir: String, data_dir: Option<String>) -> Result<String, String> {
+fn apply_truekeys_gall_preset(
+    vodka_dir: String,
+    game_dir: Option<String>,
+    data_dir: Option<String>,
+) -> Result<String, String> {
+    let gd = game_dir.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(Path::new);
     let dd = data_dir.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(Path::new);
-    mod_keybinds::apply_truekeys_gall_preset(Path::new(vodka_dir.trim()), dd)
+    mod_keybinds::apply_truekeys_gall_preset(Path::new(vodka_dir.trim()), gd, dd)
         .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
 fn update_truekeys_option(
     vodka_dir: String,
+    game_dir: Option<String>,
     section: String,
     key: String,
     value: String,
 ) -> Result<String, String> {
-    mod_keybinds::update_truekeys_option(Path::new(vodka_dir.trim()), &section, &key, &value)
+    let gd = game_dir.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(Path::new);
+    mod_keybinds::update_truekeys_option(Path::new(vodka_dir.trim()), gd, &section, &key, &value)
         .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
 fn rebind_truekeys_line(
     vodka_dir: String,
+    game_dir: Option<String>,
     line_index: usize,
     new_key: String,
 ) -> Result<String, String> {
-    mod_keybinds::rebind_truekeys_line(Path::new(vodka_dir.trim()), line_index, &new_key)
+    let gd = game_dir.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(Path::new);
+    mod_keybinds::rebind_truekeys_line(Path::new(vodka_dir.trim()), gd, line_index, &new_key)
         .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
-fn import_truekeys_ini(vodka_dir: String, src_path: String) -> Result<String, String> {
-    mod_keybinds::import_truekeys_ini(Path::new(vodka_dir.trim()), Path::new(src_path.trim()))
+fn import_truekeys_ini(
+    vodka_dir: String,
+    game_dir: Option<String>,
+    src_path: String,
+) -> Result<String, String> {
+    let gd = game_dir.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(Path::new);
+    mod_keybinds::import_truekeys_ini(Path::new(vodka_dir.trim()), gd, Path::new(src_path.trim()))
         .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
 fn toggle_truekeys(
     vodka_dir: String,
+    game_dir: Option<String>,
     data_dir: Option<String>,
     enable: bool,
 ) -> Result<String, String> {
+    let gd = game_dir.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(Path::new);
     let dd = data_dir.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(Path::new);
-    mod_keybinds::toggle_truekeys(Path::new(vodka_dir.trim()), dd, enable)
+    mod_keybinds::toggle_truekeys(Path::new(vodka_dir.trim()), gd, dd, enable)
         .map_err(|e| e.to_string())
 }
 
@@ -3155,6 +3205,7 @@ fn main() {
             toggle_evail_speedometer,
             remove_builtin_mod,
             install_mod_korean_pack,
+            apply_embedded_korean_pack,
             launch_lucia_installer,
             get_vice_kor_sub_status,
             ensure_vise_online,

@@ -4,9 +4,19 @@ use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::process::Command;
 
-use crate::mod_registry::sync_vodka_bindings_for_truekeys;
+#[cfg(windows)]
+use std::os::windows::process::CommandExt;
+
+use crate::mod_registry::{
+    collect_bindings_ini_paths, ensure_truekeys_vodka_on, is_truekeys_hooked_in_game_dir,
+    parse_bindings_enabled, resolve_game_dir, sync_vodka_bindings_for_truekeys,
+};
+
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 const GALL_TRUEKEYS_PRESET: &str = include_str!("../assets/truekeys_gall.ini");
 const DEFAULT_TRUEKEYS_PRESET: &str = include_str!("../assets/truekeys_default.ini");
@@ -25,6 +35,10 @@ pub struct TrueKeysConfigPayload {
     pub enabled: bool,
     pub ini_exists: bool,
     pub ini_path: String,
+    pub game_dir: Option<String>,
+    pub hooked_in_game_dir: bool,
+    pub amd_loader_present: bool,
+    pub status_txt: Option<String>,
     pub vodka_kbm_enabled: Option<bool>,
     pub active_preset: String, // "default" | "gall" | "custom"
     pub raw_text: String,
@@ -99,63 +113,263 @@ fn parse_truekeys_bindings(raw: &str) -> Vec<TrueKeysBindingRow> {
     rows
 }
 
-fn detect_vodka_kbm_enabled(vodka_dir: &Path, data_dir: Option<&Path>) -> Option<bool> {
-    let mut candidates = Vec::new();
-    if let Some(d) = data_dir {
-        candidates.push(d.join("bindings.ini"));
-    }
-    candidates.push(vodka_dir.join("bindings.ini"));
-    for p in candidates {
+fn detect_vodka_kbm_enabled(
+    vodka_dir: &Path,
+    game_dir: Option<&Path>,
+    data_dir: Option<&Path>,
+) -> Option<bool> {
+    let mut saw_false = false;
+    for p in collect_bindings_ini_paths(vodka_dir, game_dir, data_dir) {
         if let Ok(raw) = fs::read_to_string(&p) {
-            for line in raw.lines() {
-                let t = line.trim();
-                if t.starts_with([';', '#']) {
-                    continue;
-                }
-                if let Some((k, v)) = t.split_once('=') {
-                    if k.trim().eq_ignore_ascii_case("Enabled") {
-                        let val = v.split([';', '#']).next().unwrap_or("").trim().to_ascii_lowercase();
-                        return Some(val == "1" || val == "true" || val == "on");
-                    }
-                }
+            match parse_bindings_enabled(&raw) {
+                Some(true) => return Some(true),
+                Some(false) => saw_false = true,
+                None => {}
             }
         }
     }
-    None
+    if saw_false {
+        Some(false)
+    } else {
+        None
+    }
 }
 
 fn normalize_preset_cmp(s: &str) -> String {
     s.trim_start_matches('\u{feff}').replace("\r\n", "\n").trim().to_string()
 }
 
-pub fn get_truekeys_config(vodka_dir: &Path, data_dir: Option<&Path>) -> Result<TrueKeysConfigPayload> {
-    let ini_path = vodka_dir.join("truekeys.ini");
+fn resolve_truekeys_ini_path(vodka_dir: &Path, game_dir: Option<&Path>) -> (PathBuf, Option<PathBuf>) {
+    let resolved_gd = resolve_game_dir(vodka_dir, game_dir);
+    if let Some(gd) = resolved_gd {
+        (gd.join("truekeys.ini"), Some(gd))
+    } else {
+        (vodka_dir.join("truekeys.ini"), None)
+    }
+}
+
+fn read_truekeys_source_text(vodka_dir: &Path, game_dir: Option<&Path>) -> (String, bool) {
+    if let Some(gd) = game_dir {
+        let p = gd.join("truekeys.ini");
+        if p.is_file() {
+            if let Ok(s) = fs::read_to_string(&p) {
+                return (s, true);
+            }
+        }
+    }
+    let bak = vodka_dir.join("truekeys.ini.slvk_backup");
+    if bak.is_file() {
+        if let Ok(s) = fs::read_to_string(&bak) {
+            return (s, false);
+        }
+    }
+    let legacy = vodka_dir.join("truekeys.ini");
+    if legacy.is_file() {
+        if let Ok(s) = fs::read_to_string(&legacy) {
+            return (s, false);
+        }
+    }
+    (DEFAULT_TRUEKEYS_PRESET.to_string(), false)
+}
+
+fn save_truekeys_to_targets(vodka_dir: &Path, game_dir: &Path, content: &str) -> Result<PathBuf> {
+    let ini_path = game_dir.join("truekeys.ini");
+    if ini_path.is_file() {
+        let _ = fs::copy(&ini_path, game_dir.join("truekeys.ini.skka.bak"));
+    }
+    fs::write(&ini_path, content)
+        .with_context(|| format!("truekeys.ini 저장 실패: {}", ini_path.display()))?;
+    let _ = fs::write(vodka_dir.join("truekeys.ini.slvk_backup"), content);
+    Ok(ini_path)
+}
+
+fn require_game_dir_for_truekeys(vodka_dir: &Path, game_dir: Option<&Path>) -> Result<PathBuf> {
+    resolve_game_dir(vodka_dir, game_dir).context(
+        "게임 원본 폴더가 지정되지 않았습니다. 런처 설정에서 game_scarlett_master.exe가 있는 게임 원본 폴더를 먼저 지정해 주세요.",
+    )
+}
+
+fn read_status_txt_snippet(game_dir: &Path) -> Option<String> {
+    let p = game_dir.join("truekeys-status.txt");
+    let raw = fs::read_to_string(p).ok()?;
+    let trimmed = raw.trim().replace(['\r', '\n'], " ");
+    if trimmed.is_empty() {
+        None
+    } else {
+        Some(trimmed.chars().take(300).collect())
+    }
+}
+
+/// Install/hook TrueKeys into `game_dir` using `truekeys.exe --install <game_dir> --vodka`,
+/// preserving existing user/Gall `truekeys.ini` and enforcing `vodka = on` + `bindings.ini Enabled = 0`.
+pub fn run_truekeys_cli_install(
+    vodka_dir: &Path,
+    game_dir: &Path,
+    data_dir: Option<&Path>,
+) -> Result<String> {
+    let amd_loader = game_dir.join("amd_fidelityfx_loader_xbox.dll");
+    let amd_orig = game_dir.join("amd_fidelityfx_loader_xbox_original.dll");
+    if !amd_loader.is_file() && !amd_orig.is_file() {
+        bail!(
+            "선택한 게임 폴더({})에 amd_fidelityfx_loader_xbox.dll이 없습니다. VODKA 폴더가 아닌 game_scarlett_master.exe가 있는 게임 원본 폴더를 지정해 주세요.",
+            game_dir.display()
+        );
+    }
+
+    let tk_dll = vodka_dir.join("truekeys.dll");
+    let tk_dis = vodka_dir.join("truekeys.dll.disabled");
+    if !tk_dll.is_file() && tk_dis.is_file() {
+        fs::rename(&tk_dis, &tk_dll).context("truekeys.dll 복구 실패")?;
+    }
+    let tk_exe = vodka_dir.join("truekeys.exe");
+    if !tk_exe.is_file() || !tk_dll.is_file() {
+        bail!("VODKA 폴더에 truekeys.exe 및 truekeys.dll이 없습니다. 모드 탭에서 TrueKeys를 먼저 설치해 주세요.");
+    }
+
+    // Snapshot existing user/Gall truekeys.ini before running installer
+    let game_ini = game_dir.join("truekeys.ini");
+    let backup_ini = vodka_dir.join("truekeys.ini.slvk_backup");
+    let legacy_ini = vodka_dir.join("truekeys.ini");
+    let snapshot: Option<String> = [game_ini.as_path(), backup_ini.as_path(), legacy_ini.as_path()]
+        .into_iter()
+        .find_map(|p| p.is_file().then(|| fs::read_to_string(p).ok()).flatten())
+        .filter(|s| !s.trim().is_empty());
+
+    let mut cmd = Command::new(&tk_exe);
+    cmd.arg("--install")
+        .arg(game_dir)
+        .arg("--vodka")
+        .current_dir(vodka_dir);
+    #[cfg(windows)]
+    cmd.creation_flags(CREATE_NO_WINDOW);
+    let output = cmd.output().context("truekeys.exe --install 실행 실패")?;
+
+    let hooked = is_truekeys_hooked_in_game_dir(game_dir);
+    if !output.status.success() || !hooked {
+        let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        bail!(
+            "TrueKeys 게임 폴더 설치 실패 (exit {:?}): {} {}",
+            output.status.code(),
+            stdout,
+            stderr
+        );
+    }
+
+    // Restore snapshotted truekeys.ini (with vodka = on enforced) so user/Gall preset is never reset
+    let final_ini = if let Some(prev) = snapshot {
+        ensure_truekeys_vodka_on(&prev)
+    } else if game_ini.is_file() {
+        let cur = fs::read_to_string(&game_ini).unwrap_or_else(|_| DEFAULT_TRUEKEYS_PRESET.to_string());
+        ensure_truekeys_vodka_on(&cur)
+    } else {
+        ensure_truekeys_vodka_on(DEFAULT_TRUEKEYS_PRESET)
+    };
+    save_truekeys_to_targets(vodka_dir, game_dir, &final_ini)?;
+
+    let sync = sync_vodka_bindings_for_truekeys(vodka_dir, Some(game_dir), data_dir, true)?;
+    Ok(format!(
+        "TrueKeys 게임 폴더 설치 완료 (vodka = on 유지 · {}) · {sync}",
+        game_dir.display()
+    ))
+}
+
+/// Uninstall TrueKeys hook from `game_dir` while backing up `truekeys.ini` so user bindings are never lost.
+pub fn run_truekeys_cli_uninstall(
+    vodka_dir: &Path,
+    game_dir: &Path,
+    data_dir: Option<&Path>,
+) -> Result<String> {
+    let game_ini = game_dir.join("truekeys.ini");
+    if game_ini.is_file() {
+        if let Ok(raw) = fs::read_to_string(&game_ini) {
+            if !raw.trim().is_empty() {
+                let _ = fs::write(vodka_dir.join("truekeys.ini.slvk_backup"), raw);
+            }
+        }
+    }
+
+    if is_truekeys_hooked_in_game_dir(game_dir) {
+        let tk_exe = vodka_dir.join("truekeys.exe");
+        let mut cli_ok = false;
+        if tk_exe.is_file() {
+            let mut cmd = Command::new(&tk_exe);
+            cmd.arg("--uninstall")
+                .arg(game_dir)
+                .current_dir(vodka_dir);
+            #[cfg(windows)]
+            cmd.creation_flags(CREATE_NO_WINDOW);
+            if let Ok(out) = cmd.output() {
+                cli_ok = out.status.success() && !is_truekeys_hooked_in_game_dir(game_dir);
+            }
+        }
+        if !cli_ok && is_truekeys_hooked_in_game_dir(game_dir) {
+            let orig = game_dir.join("amd_fidelityfx_loader_xbox_original.dll");
+            let active = game_dir.join("amd_fidelityfx_loader_xbox.dll");
+            let icons = game_dir.join("input_icons_truekeys.gfx");
+            if orig.is_file() {
+                let _ = fs::remove_file(&active);
+                fs::rename(&orig, &active)
+                    .context("원본 amd_fidelityfx_loader_xbox.dll 복원 실패")?;
+            }
+            if icons.is_file() {
+                let _ = fs::remove_file(&icons);
+            }
+        }
+    }
+
+    let sync = sync_vodka_bindings_for_truekeys(vodka_dir, Some(game_dir), data_dir, false)?;
+    Ok(format!("TrueKeys 비활성화 및 원본 DLL 복원 완료 (설정 백업 유지) · {sync}"))
+}
+
+pub fn get_truekeys_config(
+    vodka_dir: &Path,
+    game_dir: Option<&Path>,
+    data_dir: Option<&Path>,
+) -> Result<TrueKeysConfigPayload> {
+    let (ini_path, resolved_gd) = resolve_truekeys_ini_path(vodka_dir, game_dir);
     let installed = vodka_dir.join("truekeys.dll").is_file()
         || vodka_dir.join("truekeys.dll.disabled").is_file()
-        || vodka_dir.join("truekeys.exe").is_file();
-    let enabled = vodka_dir.join("truekeys.dll").is_file();
-    let ini_exists = ini_path.is_file();
-    let raw_text = if ini_exists {
-        fs::read_to_string(&ini_path).unwrap_or_default()
-    } else {
-        DEFAULT_TRUEKEYS_PRESET.to_string()
-    };
+        || vodka_dir.join("truekeys.exe").is_file()
+        || resolved_gd
+            .as_deref()
+            .is_some_and(is_truekeys_hooked_in_game_dir);
+    let hooked_in_game_dir = resolved_gd
+        .as_deref()
+        .is_some_and(is_truekeys_hooked_in_game_dir);
+    let amd_loader_present = resolved_gd.as_deref().is_some_and(|gd| {
+        gd.join("amd_fidelityfx_loader_xbox.dll").is_file()
+            || gd.join("amd_fidelityfx_loader_xbox_original.dll").is_file()
+    });
+    let status_txt = resolved_gd.as_deref().and_then(read_status_txt_snippet);
+
+    let (raw_text, ini_exists) = read_truekeys_source_text(vodka_dir, resolved_gd.as_deref());
     let norm_cur = normalize_preset_cmp(&raw_text);
-    let active_preset = if !ini_exists || norm_cur == normalize_preset_cmp(DEFAULT_TRUEKEYS_PRESET) {
+    let norm_def = normalize_preset_cmp(&ensure_truekeys_vodka_on(DEFAULT_TRUEKEYS_PRESET));
+    let norm_gall = normalize_preset_cmp(&ensure_truekeys_vodka_on(GALL_TRUEKEYS_PRESET));
+    let active_preset = if !ini_exists
+        || norm_cur == normalize_preset_cmp(DEFAULT_TRUEKEYS_PRESET)
+        || norm_cur == norm_def
+    {
         "default".to_string()
-    } else if norm_cur == normalize_preset_cmp(GALL_TRUEKEYS_PRESET) {
+    } else if norm_cur == normalize_preset_cmp(GALL_TRUEKEYS_PRESET) || norm_cur == norm_gall {
         "gall".to_string()
     } else {
         "custom".to_string()
     };
     let sections = parse_ini(&raw_text);
     let bindings = parse_truekeys_bindings(&raw_text);
-    let vodka_kbm_enabled = detect_vodka_kbm_enabled(vodka_dir, data_dir);
+    let vodka_kbm_enabled = detect_vodka_kbm_enabled(vodka_dir, resolved_gd.as_deref(), data_dir);
+
     Ok(TrueKeysConfigPayload {
         installed,
-        enabled,
+        enabled: hooked_in_game_dir,
         ini_exists,
         ini_path: ini_path.to_string_lossy().to_string(),
+        game_dir: resolved_gd.map(|p| p.to_string_lossy().to_string()),
+        hooked_in_game_dir,
+        amd_loader_present,
+        status_txt,
         vodka_kbm_enabled,
         active_preset,
         raw_text,
@@ -164,57 +378,90 @@ pub fn get_truekeys_config(vodka_dir: &Path, data_dir: Option<&Path>) -> Result<
     })
 }
 
-pub fn save_truekeys_raw(vodka_dir: &Path, raw_text: &str) -> Result<String> {
-    let ini_path = vodka_dir.join("truekeys.ini");
-    if ini_path.is_file() {
-        let _ = fs::copy(&ini_path, vodka_dir.join("truekeys.ini.skka.bak"));
-    }
-    fs::write(&ini_path, raw_text)
-        .with_context(|| format!("truekeys.ini 저장 실패: {}", ini_path.display()))?;
-    Ok("truekeys.ini 설정을 저장했습니다.".into())
+pub fn save_truekeys_raw(
+    vodka_dir: &Path,
+    game_dir: Option<&Path>,
+    raw_text: &str,
+) -> Result<String> {
+    let gd = require_game_dir_for_truekeys(vodka_dir, game_dir)?;
+    let ini_path = save_truekeys_to_targets(vodka_dir, &gd, raw_text)?;
+    Ok(format!("게임 폴더 truekeys.ini 설정을 저장했습니다: {}", ini_path.display()))
 }
 
-pub fn apply_truekeys_default_preset(vodka_dir: &Path, data_dir: Option<&Path>) -> Result<String> {
-    save_truekeys_raw(vodka_dir, DEFAULT_TRUEKEYS_PRESET)?;
-    let sync = if vodka_dir.join("truekeys.dll").is_file() {
+fn apply_truekeys_preset_inner(
+    vodka_dir: &Path,
+    game_dir: Option<&Path>,
+    data_dir: Option<&Path>,
+    label: &str,
+    preset_raw: &str,
+) -> Result<String> {
+    let gd = require_game_dir_for_truekeys(vodka_dir, game_dir)?;
+    let content = ensure_truekeys_vodka_on(preset_raw);
+    save_truekeys_to_targets(vodka_dir, &gd, &content)?;
+
+    let has_bin = vodka_dir.join("truekeys.exe").is_file()
+        && (vodka_dir.join("truekeys.dll").is_file()
+            || vodka_dir.join("truekeys.dll.disabled").is_file());
+    let has_amd = gd.join("amd_fidelityfx_loader_xbox.dll").is_file()
+        || gd.join("amd_fidelityfx_loader_xbox_original.dll").is_file();
+
+    let hook_note = if has_bin && has_amd && !is_truekeys_hooked_in_game_dir(&gd) {
+        let msg = run_truekeys_cli_install(vodka_dir, &gd, data_dir)?;
+        format!(" · {msg}")
+    } else if is_truekeys_hooked_in_game_dir(&gd) {
         format!(
             " · {}",
-            sync_vodka_bindings_for_truekeys(vodka_dir, data_dir, true)?
+            sync_vodka_bindings_for_truekeys(vodka_dir, Some(&gd), data_dir, true)?
         )
     } else {
         String::new()
     };
-    Ok(format!("TrueKeys (기본) 공식 프리셋을 truekeys.ini에 적용했습니다.{sync}"))
+
+    Ok(format!(
+        "{label} 프리셋을 게임 폴더 truekeys.ini에 적용했습니다 (vodka = on).{hook_note}"
+    ))
 }
 
-pub fn apply_truekeys_gall_preset(vodka_dir: &Path, data_dir: Option<&Path>) -> Result<String> {
-    save_truekeys_raw(vodka_dir, GALL_TRUEKEYS_PRESET)?;
-    let sync = if vodka_dir.join("truekeys.dll").is_file() {
-        format!(
-            " · {}",
-            sync_vodka_bindings_for_truekeys(vodka_dir, data_dir, true)?
-        )
-    } else {
-        String::new()
-    };
-    Ok(format!("TrueKeys (갤산) 바인딩 프리셋을 truekeys.ini에 적용했습니다.{sync}"))
+pub fn apply_truekeys_default_preset(
+    vodka_dir: &Path,
+    game_dir: Option<&Path>,
+    data_dir: Option<&Path>,
+) -> Result<String> {
+    apply_truekeys_preset_inner(
+        vodka_dir,
+        game_dir,
+        data_dir,
+        "TrueKeys (기본)",
+        DEFAULT_TRUEKEYS_PRESET,
+    )
 }
 
-/// Update a single `[options]` or `[mouse]` key in `truekeys.ini` in-place.
+pub fn apply_truekeys_gall_preset(
+    vodka_dir: &Path,
+    game_dir: Option<&Path>,
+    data_dir: Option<&Path>,
+) -> Result<String> {
+    apply_truekeys_preset_inner(
+        vodka_dir,
+        game_dir,
+        data_dir,
+        "TrueKeys (갤산)",
+        GALL_TRUEKEYS_PRESET,
+    )
+}
+
+/// Update a single `[options]` or `[mouse]` key in `game_dir/truekeys.ini` in-place.
 pub fn update_truekeys_option(
     vodka_dir: &Path,
+    game_dir: Option<&Path>,
     section: &str,
     key: &str,
     value: &str,
 ) -> Result<String> {
-    let ini_path = vodka_dir.join("truekeys.ini");
-    let raw = if ini_path.is_file() {
-        fs::read_to_string(&ini_path).unwrap_or_default()
-    } else {
-        DEFAULT_TRUEKEYS_PRESET.to_string()
-    };
+    let gd = require_game_dir_for_truekeys(vodka_dir, game_dir)?;
+    let (raw, _) = read_truekeys_source_text(vodka_dir, Some(&gd));
     let newline = if raw.contains("\r\n") { "\r\n" } else { "\n" };
-    let mut lines: Vec<String> = raw.lines().map(|l| l.to_string()).collect();
+    let mut lines: Vec<String> = raw.trim_start_matches('\u{feff}').lines().map(|l| l.to_string()).collect();
     let mut cur_sec = String::new();
     let mut replaced = false;
     let mut sec_line_idx: Option<usize> = None;
@@ -249,13 +496,14 @@ pub fn update_truekeys_option(
         }
     }
 
-    fs::write(&ini_path, lines.join(newline) + newline)?;
+    save_truekeys_to_targets(vodka_dir, &gd, &(lines.join(newline) + newline))?;
     Ok(format!("TrueKeys [{section}] {key} = {value} 저장됨"))
 }
 
-/// Rebind the left-hand key of a specific line in `truekeys.ini` preserving right-hand actions & comments.
+/// Rebind the left-hand key of a specific line in `game_dir/truekeys.ini` preserving right-hand actions & comments.
 pub fn rebind_truekeys_line(
     vodka_dir: &Path,
+    game_dir: Option<&Path>,
     line_index: usize,
     new_key: &str,
 ) -> Result<String> {
@@ -263,12 +511,8 @@ pub fn rebind_truekeys_line(
     if clean_key.is_empty() {
         bail!("새 키 이름이 비어 있습니다.");
     }
-    let ini_path = vodka_dir.join("truekeys.ini");
-    let raw = if ini_path.is_file() {
-        fs::read_to_string(&ini_path).unwrap_or_default()
-    } else {
-        DEFAULT_TRUEKEYS_PRESET.to_string()
-    };
+    let gd = require_game_dir_for_truekeys(vodka_dir, game_dir)?;
+    let (raw, _) = read_truekeys_source_text(vodka_dir, Some(&gd));
     let newline = if raw.contains("\r\n") { "\r\n" } else { "\n" };
     let mut lines: Vec<String> = raw.trim_start_matches('\u{feff}').lines().map(|l| l.to_string()).collect();
     let Some(target) = lines.get_mut(line_index) else {
@@ -279,42 +523,41 @@ pub fn rebind_truekeys_line(
     };
     let rhs_owned = rhs.to_string();
     *target = format!("{clean_key} ={rhs_owned}");
-    fs::write(&ini_path, lines.join(newline) + newline)?;
+    save_truekeys_to_targets(vodka_dir, &gd, &(lines.join(newline) + newline))?;
     Ok(format!("TrueKeys 키 변경 저장됨 → {clean_key}"))
 }
 
-pub fn import_truekeys_ini(vodka_dir: &Path, src_path: &Path) -> Result<String> {
+pub fn import_truekeys_ini(
+    vodka_dir: &Path,
+    game_dir: Option<&Path>,
+    src_path: &Path,
+) -> Result<String> {
     if !src_path.is_file() {
         bail!("선택한 truekeys.ini 파일이 존재하지 않습니다.");
     }
+    let gd = require_game_dir_for_truekeys(vodka_dir, game_dir)?;
     let raw = fs::read_to_string(src_path)
         .with_context(|| format!("파일 읽기 실패: {}", src_path.display()))?;
-    save_truekeys_raw(vodka_dir, &raw)?;
+    let content = ensure_truekeys_vodka_on(&raw);
+    save_truekeys_to_targets(vodka_dir, &gd, &content)?;
     Ok(format!(
-        "외부 truekeys.ini 파일을 적용했습니다: {}",
+        "외부 truekeys.ini 파일을 게임 폴더에 적용했습니다 (vodka = on): {}",
         src_path.display()
     ))
 }
 
 pub fn toggle_truekeys(
     vodka_dir: &Path,
+    game_dir: Option<&Path>,
     data_dir: Option<&Path>,
     enable: bool,
 ) -> Result<String> {
-    let active = vodka_dir.join("truekeys.dll");
-    let disabled = vodka_dir.join("truekeys.dll.disabled");
+    let gd = require_game_dir_for_truekeys(vodka_dir, game_dir)?;
     if enable {
-        if disabled.is_file() {
-            fs::rename(&disabled, &active)?;
-        }
-    } else if active.is_file() {
-        fs::rename(&active, &disabled)?;
+        run_truekeys_cli_install(vodka_dir, &gd, data_dir)
+    } else {
+        run_truekeys_cli_uninstall(vodka_dir, &gd, data_dir)
     }
-    let sync = sync_vodka_bindings_for_truekeys(vodka_dir, data_dir, enable)?;
-    Ok(format!(
-        "TrueKeys {} 완료 · {sync}",
-        if enable { "활성화" } else { "비활성화" }
-    ))
 }
 
 /// Convert Windows Virtual-Key decimal/hex code to human-readable key name.

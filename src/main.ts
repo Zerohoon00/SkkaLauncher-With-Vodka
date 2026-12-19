@@ -744,6 +744,8 @@ function renderDetectedMods(): void {
 
 async function refreshStatus(vodkaDir?: string | null): Promise<void> {
   try {
+    const g = await invoke<string>('get_game_dir').catch(() => '');
+    if (g) cachedGameDir = g;
     const status = await invoke<AppStatus>('get_status', { vodkaDir: vodkaDir ?? null });
     renderStatus(status);
     if (status.vodka_dir) {
@@ -1313,6 +1315,7 @@ function init(): void {
     if (typeof selected !== 'string') return;
     try {
       const saved = await invoke<string>('set_game_dir', { path: selected });
+      cachedGameDir = saved;
       $('game-path-text').textContent = saved;
       showToast('게임 원본 파일 폴더를 저장했어요!');
     } catch (e) { showToast(String(e)); }

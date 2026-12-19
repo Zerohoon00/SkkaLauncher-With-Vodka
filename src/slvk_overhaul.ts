@@ -98,6 +98,10 @@ interface TrueKeysConfigPayload {
   enabled: boolean;
   ini_exists: boolean;
   ini_path: string;
+  game_dir: string | null;
+  hooked_in_game_dir: boolean;
+  amd_loader_present: boolean;
+  status_txt: string | null;
   vodka_kbm_enabled: boolean | null;
   active_preset: string; // "default" | "gall" | "custom"
   raw_text: string;
@@ -151,6 +155,7 @@ export function setupSlvkOverhaul(ctx: SlvkOverhaulCtx) {
     try {
       const items = await invoke<ModConflictItem[]>("check_mod_conflicts", {
         vodkaDir: dir,
+        gameDir: ctx.getGameDir(),
         dataDir: ctx.getDataDir(),
       });
       if (!items.length) {
@@ -175,6 +180,7 @@ export function setupSlvkOverhaul(ctx: SlvkOverhaulCtx) {
         try {
           const logs = await invoke<string[]>("auto_fix_mod_conflicts", {
             vodkaDir: dir,
+            gameDir: ctx.getGameDir(),
             dataDir: ctx.getDataDir(),
           });
           ctx.toast(logs.join(" · "));
@@ -321,6 +327,25 @@ export function setupSlvkOverhaul(ctx: SlvkOverhaulCtx) {
     }
   };
 
+  const handleEmbeddedKorean = async (modId: "menyoo" | "kerosene") => {
+    const dir = requireVodkaDir();
+    if (!dir) return;
+    try {
+      const msg = await invoke<string>("apply_embedded_korean_pack", {
+        vodkaDir: dir,
+        modId,
+      });
+      ctx.toast(msg);
+      await ctx.refreshAll?.();
+      await refreshBuiltins();
+    } catch (e) {
+      ctx.toast(`내장 한글 적용 실패: ${e}`, true);
+    }
+  };
+
+  byId("btn-menyoo-ko-embedded")?.addEventListener("click", () => {
+    void handleEmbeddedKorean("menyoo");
+  });
   byId("btn-menyoo-ko-json")?.addEventListener("click", () => {
     void handleKoreanJsonPick("menyoo");
   });
@@ -392,7 +417,10 @@ export function setupSlvkOverhaul(ctx: SlvkOverhaulCtx) {
       return;
     }
     try {
-      const allMods = await invoke<BuiltinModStatus[]>("list_builtin_mods", { vodkaDir: dir });
+      const allMods = await invoke<BuiltinModStatus[]>("list_builtin_mods", {
+        vodkaDir: dir,
+        gameDir: ctx.getGameDir(),
+      });
       const extraMods = allMods.filter(
         (m) => m.id !== "menyoo" && m.id !== "optiscaler" && m.id !== "mfg"
       );
@@ -421,7 +449,8 @@ export function setupSlvkOverhaul(ctx: SlvkOverhaulCtx) {
             if (m.installed) {
               extraBtns += `<button type="button" class="btn btn-sm ${m.enabled ? "btn-state-off" : "btn-state-on"}" data-slvk-act="toggle-kerosene" data-enable="${m.enabled ? "0" : "1"}">${m.enabled ? "끄기" : "켜기"}</button>`;
             }
-            extraBtns += `<button type="button" class="btn btn-soft btn-sm" data-slvk-act="ko-json-kerosene" title="JSON 또는 INI 파일로 Kerosene 한글화">한글 JSON</button>`;
+            extraBtns += `<button type="button" class="btn btn-primary btn-sm" data-slvk-act="ko-embedded-kerosene" title="런처 내장 Kerosene 전체 한글팩(ko-KR.ini + zh-CN.ini 미러링) 원클릭 적용">내장 한글 적용</button>`;
+            extraBtns += `<button type="button" class="btn btn-soft btn-sm" data-slvk-act="ko-json-kerosene" title="외부 JSON 또는 INI 파일로 Kerosene 한글화">외부 한글 파일</button>`;
           } else if (m.id === "truekeys" && m.installed) {
             extraBtns += `<button type="button" class="btn btn-sm ${m.enabled ? "btn-state-off" : "btn-state-on"}" data-slvk-act="toggle-tk" data-enable="${m.enabled ? "0" : "1"}">${m.enabled ? "끄기" : "켜기"}</button>`;
           } else if (m.id === "vice_kor_sub") {
@@ -487,6 +516,10 @@ export function setupSlvkOverhaul(ctx: SlvkOverhaulCtx) {
             byId("btn-slvk-pick-zip")?.click();
             return;
           }
+          if (act === "ko-embedded-kerosene") {
+            void handleEmbeddedKorean("kerosene");
+            return;
+          }
           if (act === "ko-json-kerosene") {
             void handleKoreanJsonPick("kerosene");
             return;
@@ -525,6 +558,7 @@ export function setupSlvkOverhaul(ctx: SlvkOverhaulCtx) {
               }
               const msg = await invoke<string>("remove_builtin_mod", {
                 vodkaDir: dir,
+                gameDir: ctx.getGameDir(),
                 dataDir: ctx.getDataDir(),
                 id: btn.dataset.id,
               });
@@ -540,6 +574,7 @@ export function setupSlvkOverhaul(ctx: SlvkOverhaulCtx) {
               const enable = btn.dataset.enable === "1";
               const msg = await invoke<string>("toggle_truekeys", {
                 vodkaDir: dir,
+                gameDir: ctx.getGameDir(),
                 dataDir: ctx.getDataDir(),
                 enable,
               });
@@ -853,6 +888,7 @@ export function setupSlvkOverhaul(ctx: SlvkOverhaulCtx) {
         try {
           const msg = await invoke<string>("update_truekeys_option", {
             vodkaDir: dir,
+            gameDir: ctx.getGameDir(),
             section: sec,
             key,
             value: el.value,
@@ -874,6 +910,7 @@ export function setupSlvkOverhaul(ctx: SlvkOverhaulCtx) {
         try {
           const msg = await invoke<string>("update_truekeys_option", {
             vodkaDir: dir,
+            gameDir: ctx.getGameDir(),
             section: sec,
             key,
             value: val,
@@ -968,6 +1005,7 @@ export function setupSlvkOverhaul(ctx: SlvkOverhaulCtx) {
         try {
           const msg = await invoke<string>("rebind_truekeys_line", {
             vodkaDir: dir,
+            gameDir: ctx.getGameDir(),
             lineIndex: lineIdx,
             newKey: newKey.trim(),
           });
@@ -1003,6 +1041,7 @@ export function setupSlvkOverhaul(ctx: SlvkOverhaulCtx) {
     try {
       const payload = await invoke<TrueKeysConfigPayload>("get_truekeys_config", {
         vodkaDir: dir,
+        gameDir: ctx.getGameDir(),
         dataDir: ctx.getDataDir(),
       });
       lastTkPayload = payload;
@@ -1012,18 +1051,29 @@ export function setupSlvkOverhaul(ctx: SlvkOverhaulCtx) {
       const tkTile = byId("tk-state-tile");
       const tkPill = byId("tk-pill-main");
       const tkToggleBtn = byId<HTMLButtonElement>("btn-tk-toggle");
-      const tkState = !payload.installed ? "uninstalled" : payload.enabled ? "active" : "disabled";
+      const tkState = !payload.installed ? "uninstalled" : payload.hooked_in_game_dir ? "active" : "disabled";
       if (tkTile) tkTile.dataset.state = tkState;
       if (tkPill) {
-        tkPill.textContent = !payload.installed ? "미설치" : payload.enabled ? "활성화됨" : "비활성화됨";
+        tkPill.textContent = !payload.installed
+          ? "미설치"
+          : payload.hooked_in_game_dir
+            ? "게임 폴더 적용됨"
+            : "미적용 (비활성)";
         tkPill.className = `state-badge ${tkState === "active" ? "state-badge-ok" : tkState === "disabled" ? "state-badge-off" : "state-badge-muted"}`;
       }
       if (statusEl) {
-        statusEl.textContent = !payload.installed
-          ? "TrueKeys 미설치 · 모드 탭에서 온라인 설치 또는 ZIP 업로드 가능"
-          : payload.enabled
-            ? "truekeys.dll 활성 · 게임 실행 시 TrueKeys 입력이 적용돼요."
-            : "truekeys.dll.disabled 상태 · 현재 꺼져 있어요.";
+        if (!payload.game_dir) {
+          statusEl.textContent = "게임 원본 폴더 미지정 · 런처 설정에서 game_scarlett_master.exe 폴더를 먼저 지정해 주세요.";
+        } else if (!payload.amd_loader_present) {
+          statusEl.textContent = "게임 폴더에 amd_fidelityfx_loader_xbox.dll 없음 · VODKA 폴더가 아닌 게임 원본 폴더를 지정해 주세요.";
+        } else if (payload.hooked_in_game_dir) {
+          const extra = payload.status_txt ? ` · 상태: ${payload.status_txt}` : "";
+          statusEl.textContent = `게임 폴더 적용됨 (amd_fidelityfx_loader_xbox.dll 프록시 활성) · 설정 파일: ${payload.ini_path}${extra}`;
+        } else if (payload.installed) {
+          statusEl.textContent = "게임 폴더 미적용 · 'TrueKeys 켜기' 또는 프리셋 선택 시 게임 폴더에 자동 설치(vodka = on)됩니다.";
+        } else {
+          statusEl.textContent = "TrueKeys 미설치 · 모드 탭에서 '온라인 설치' 또는 ZIP 업로드를 먼저 진행해 주세요.";
+        }
       }
       if (tkToggleBtn) {
         tkToggleBtn.disabled = !payload.installed;
@@ -1117,6 +1167,7 @@ export function setupSlvkOverhaul(ctx: SlvkOverhaulCtx) {
     try {
       const msg = await invoke<string>("toggle_truekeys", {
         vodkaDir: dir,
+        gameDir: ctx.getGameDir(),
         dataDir: ctx.getDataDir(),
         enable: true,
       });
@@ -1134,6 +1185,7 @@ export function setupSlvkOverhaul(ctx: SlvkOverhaulCtx) {
     try {
       const msg = await invoke<string>("toggle_truekeys", {
         vodkaDir: dir,
+        gameDir: ctx.getGameDir(),
         dataDir: ctx.getDataDir(),
         enable: !lastTkEnabled,
       });
@@ -1152,6 +1204,7 @@ export function setupSlvkOverhaul(ctx: SlvkOverhaulCtx) {
     try {
       const msg = await invoke<string>("apply_truekeys_default_preset", {
         vodkaDir: dir,
+        gameDir: ctx.getGameDir(),
         dataDir: ctx.getDataDir(),
       });
       ctx.toast(msg);
@@ -1167,6 +1220,7 @@ export function setupSlvkOverhaul(ctx: SlvkOverhaulCtx) {
     try {
       const msg = await invoke<string>("apply_truekeys_gall_preset", {
         vodkaDir: dir,
+        gameDir: ctx.getGameDir(),
         dataDir: ctx.getDataDir(),
       });
       ctx.toast(msg);
@@ -1187,6 +1241,7 @@ export function setupSlvkOverhaul(ctx: SlvkOverhaulCtx) {
     try {
       const msg = await invoke<string>("import_truekeys_ini", {
         vodkaDir: dir,
+        gameDir: ctx.getGameDir(),
         srcPath: picked,
       });
       ctx.toast(msg);
@@ -1203,6 +1258,7 @@ export function setupSlvkOverhaul(ctx: SlvkOverhaulCtx) {
     try {
       const msg = await invoke<string>("save_truekeys_raw", {
         vodkaDir: dir,
+        gameDir: ctx.getGameDir(),
         rawText: editor.value,
       });
       ctx.toast(msg);
