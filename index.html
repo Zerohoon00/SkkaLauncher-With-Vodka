@@ -408,11 +408,10 @@
                     </div>
                   </div>
                   <div class="gfx-row">
-                    <div class="gfx-row-info"><div class="gfx-row-title">레이트레이싱</div><div class="gfx-row-desc">반사와 조명 추적 방식을 선택해요.</div></div>
+                    <div class="gfx-row-info"><div class="gfx-row-title">레이트레이싱</div><div class="gfx-row-desc">VODKA v0.8.1부터 모든 실행이 하드웨어 RT로 고정돼요.</div></div>
                     <div class="gfx-row-ctrl">
                       <select id="gfx-rt">
-                        <option value="hardware">하드웨어</option>
-                        <option value="off">끄기</option>
+                        <option value="hardware">하드웨어 (고정)</option>
                       </select>
                     </div>
                   </div>
@@ -497,11 +496,13 @@
                     <div class="gfx-row-ctrl">
                       <select id="gfx-overlay-theme">
                         <option value="ember">Ember (기본)</option>
-                        <option value="carbon">Carbon</option>
-                        <option value="ice">Ice</option>
-                        <option value="sage">Sage</option>
-                        <option value="midnight">Midnight</option>
-                        <option value="ink">Ink</option>
+                        <option value="obsidian">Obsidian</option>
+                        <option value="paper">Paper</option>
+                        <option value="vice">Vice</option>
+                        <option value="ocean">Ocean</option>
+                        <option value="leonida">Leonida</option>
+                        <option value="zinc">Zinc</option>
+                        <option value="chalk">Chalk</option>
                       </select>
                     </div>
                   </div>
@@ -637,6 +638,8 @@
                   <div class="gfx-row"><div class="gfx-row-info"><div class="gfx-row-title">실행 시 자동 최소화</div><div class="gfx-row-desc">게임 실행 직후 런처를 내려요.</div></div><div class="gfx-row-ctrl"><div class="seg-toggle" data-seg-bool="autoMinimize"><button type="button" class="seg-btn" data-val="false">끄기</button><button type="button" class="seg-btn" data-val="true">켜기</button></div></div></div>
                   <div class="gfx-row"><div class="gfx-row-info"><div class="gfx-row-title">비동기 컴퓨트</div><div class="gfx-row-desc">GPU 비동기 컴퓨트 큐로 성능을 높여요. 드라이버 크래시 시 끄세요.</div></div><div class="gfx-row-ctrl"><div class="seg-toggle" data-seg-bool="asyncCompute"><button type="button" class="seg-btn" data-val="false">끄기</button><button type="button" class="seg-btn" data-val="true">켜기</button></div></div></div>
                   <div class="gfx-row"><div class="gfx-row-info"><div class="gfx-row-title">날씨 수정</div><div class="gfx-row-desc">동적 날씨가 멈출 때 보정을 적용해요.</div></div><div class="gfx-row-ctrl"><div class="seg-toggle" data-seg-bool="weatherFix"><button type="button" class="seg-btn" data-val="false">끄기</button><button type="button" class="seg-btn" data-val="true">켜기</button></div></div></div>
+                  <div class="gfx-row"><div class="gfx-row-info"><div class="gfx-row-title">자유 탐험 빗줄기 복구 (Rain Fix)</div><div class="gfx-row-desc">자유 탐험 중 사라진 빗줄기를 복구해요 (LARP_RAIN_FIX · F10에서 즉시 재정의 가능).</div></div><div class="gfx-row-ctrl"><div class="seg-toggle" data-seg-bool="rainFix"><button type="button" class="seg-btn" data-val="false">끄기</button><button type="button" class="seg-btn" data-val="true">켜기</button></div></div></div>
+                  <div class="gfx-row"><div class="gfx-row-info"><div class="gfx-row-title">공식 런처 자동 런타임 설치</div><div class="gfx-row-desc">공식 vodka-launcher.exe 호환용 자동 런타임 다운로드 옵션이에요 (기본 켜짐).</div></div><div class="gfx-row-ctrl"><div class="seg-toggle" data-seg-bool="autoRuntimes"><button type="button" class="seg-btn" data-val="false">끄기</button><button type="button" class="seg-btn" data-val="true">켜기</button></div></div></div>
                   <div class="gfx-row"><div class="gfx-row-info"><div class="gfx-row-title">GPU 크래시 상세 진단</div><div class="gfx-row-desc">GPU 크래시 발생 시 launcher.log에 상세 정보를 기록해요. (성능이 약간 줄 수 있음)</div></div><div class="gfx-row-ctrl"><div class="seg-toggle" data-seg-bool="gpuCrashDiagnostics"><button type="button" class="seg-btn" data-val="false">끄기</button><button type="button" class="seg-btn" data-val="true">켜기</button></div></div></div>
                   <div class="gfx-row"><div class="gfx-row-info"><div class="gfx-row-title">네이티브 모드 비활성화</div><div class="gfx-row-desc">안전 모드처럼 네이티브 DLL 모드를 불러오지 않고 실행해요.</div></div><div class="gfx-row-ctrl"><div class="seg-toggle" data-seg-bool="disableNativeMods"><button type="button" class="seg-btn" data-val="false">끄기</button><button type="button" class="seg-btn" data-val="true">켜기</button></div></div></div>
                   <div class="gfx-row"><div class="gfx-row-info"><div class="gfx-row-title">DualSense 트리거</div><div class="gfx-row-desc">적응형 트리거 효과를 켜거나 꺼요.</div></div><div class="gfx-row-ctrl"><div class="seg-toggle" data-seg-bool="dsTriggers"><button type="button" class="seg-btn" data-val="false">끄기</button><button type="button" class="seg-btn" data-val="true">켜기</button></div></div></div>

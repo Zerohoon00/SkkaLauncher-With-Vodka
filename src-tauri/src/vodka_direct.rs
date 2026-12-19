@@ -362,6 +362,7 @@ const MANAGED_LARP_ENV_KEYS: &[&str] = &[
     "LARP_VSYNC",
     "LARP_ASYNC_COMPUTE",
     "LARP_WEATHER_FIX",
+    "LARP_RAIN_FIX",
     "LARP_DS_TRIGGERS",
     "LARP_DS_HAPTICS",
     "LARP_DS_TRIGGER_STRENGTH",
@@ -424,6 +425,254 @@ fn clear_managed_larp_envs(cmd: &mut Command) {
     }
 }
 
+fn resolve_console(config: &Value) -> &'static str {
+    match cfg_str(config, "launch", "console") {
+        Some(c) if c.eq_ignore_ascii_case("series-x") => "series-x",
+        _ => "series-s",
+    }
+}
+
+fn primary_display() -> Option<(u32, u32)> {
+    #[cfg(windows)]
+    {
+        use windows::Win32::Graphics::Gdi::{EnumDisplaySettingsW, DEVMODEW, ENUM_CURRENT_SETTINGS};
+        let mut mode = DEVMODEW {
+            dmSize: std::mem::size_of::<DEVMODEW>() as u16,
+            ..Default::default()
+        };
+        let ok = unsafe { EnumDisplaySettingsW(None, ENUM_CURRENT_SETTINGS, &mut mode) };
+        return (ok.as_bool() && mode.dmPelsWidth > 0 && mode.dmPelsHeight > 0)
+            .then_some((mode.dmPelsWidth, mode.dmPelsHeight));
+    }
+    #[cfg(not(windows))]
+    {
+        None
+    }
+}
+
+/// Match VODKA v0.8.1 hardware.rs: valid display size range for Auto + Ultrawide native output.
+fn ultrawide_display(ultrawide: bool, display: Option<(u32, u32)>) -> Option<(u32, u32)> {
+    display.filter(|(w, h)| ultrawide && (640..=7680).contains(w) && (360..=4320).contains(h))
+}
+
+/// Match VODKA v0.8.1 hardware.rs::default_resolution (aspect-ratio-aware auto resolution).
+fn default_resolution(console: &str, display: Option<(u32, u32)>) -> &'static str {
+    const CHOICES: &[(u32, u32, &str)] = &[
+        (3840, 2400, "3840x2400"),
+        (3840, 2160, "3840x2160"),
+        (3440, 1440, "3440x1440"),
+        (2560, 1600, "2560x1600"),
+        (2560, 1440, "2560x1440"),
+        (1920, 1200, "1920x1200"),
+        (1920, 1080, "1920x1080"),
+        (1680, 1050, "1680x1050"),
+        (1664, 936, "1664x936"),
+        (1280, 800, "1280x800"),
+        (1280, 720, "1280x720"),
+    ];
+    let is_x = console == "series-x";
+    let Some((dw, dh)) = display else {
+        return if is_x { "3840x2160" } else { "1920x1080" };
+    };
+    let cap = if is_x { 3840 * 2400 } else { 2560 * 1440 };
+    CHOICES
+        .iter()
+        .filter(|&&(w, h, _)| w <= dw && h <= dh && w * h <= cap)
+        .max_by_key(|&&(w, h, _)| {
+            let same_aspect = u64::from(w) * u64::from(dh) == u64::from(h) * u64::from(dw);
+            (same_aspect, w * h)
+        })
+        .map_or("1280x720", |&(_, _, label)| label)
+}
+
+fn resolve_auto_resolution(config: &Value, console: &str) -> Option<String> {
+    if let Some(res) = cfg_str(config, "launch", "resolution")
+        .filter(|s| !s.eq_ignore_ascii_case("default"))
+    {
+        return Some(res.to_string());
+    }
+    let ultrawide = cfg_bool(config, "launch", "ultrawide").unwrap_or(false);
+    let display = primary_display();
+    // VODKA v0.8.1: Auto + Ultrawide leaves LARP_RESOLUTION unset so native display size & uw-options.ini apply.
+    if ultrawide_display(ultrawide, display).is_some() {
+        return None;
+    }
+    let size = default_resolution(console, display);
+    let fallback = default_resolution(console, None);
+    (size != fallback).then(|| size.to_string())
+}
+
+fn overlay_theme_env(config: &Value) -> String {
+    let preset = cfg_str(config, "theme", "preset").unwrap_or("ember");
+    let mut parts = vec![preset.to_string()];
+    if let Some(colors) = config
+        .get("theme")
+        .and_then(|t| t.get("colors"))
+        .and_then(Value::as_object)
+    {
+        for (k, v) in colors {
+            if let Some(val) = v.as_str().filter(|s| !s.trim().is_empty()) {
+                parts.push(format!("{k}={}", val.trim()));
+            }
+        }
+    }
+    parts.join(";")
+}
+
+fn resolve_subrender_workers(config: &Value) -> Option<String> {
+    let raw = cfg_num_str(config, "launch", "subrenderWorkers")?;
+    let n = raw.parse::<u8>().ok()?;
+    if n == 0 {
+        None
+    } else {
+        Some(n.clamp(5, 8).to_string())
+    }
+}
+
+fn different_loaders(game_dir: &Path) -> bool {
+    let original = game_dir.join("amd_fidelityfx_loader_xbox_original.dll");
+    let active = game_dir.join("amd_fidelityfx_loader_xbox.dll");
+    let (Ok(a), Ok(b)) = (fs::metadata(&original), fs::metadata(&active)) else {
+        return false;
+    };
+    if !a.is_file() || !b.is_file() || a.len() == 0 || b.len() == 0 {
+        return false;
+    }
+    if a.len() != b.len() {
+        return true;
+    }
+    let (Ok(mut fa), Ok(mut fb)) = (fs::File::open(original), fs::File::open(active)) else {
+        return false;
+    };
+    let (mut ba, mut bb) = ([0u8; 8192], [0u8; 8192]);
+    let mut rem = a.len();
+    while rem > 0 {
+        let n = rem.min(ba.len() as u64) as usize;
+        if fa.read_exact(&mut ba[..n]).is_err() || fb.read_exact(&mut bb[..n]).is_err() {
+            return false;
+        }
+        if ba[..n] != bb[..n] {
+            return true;
+        }
+        rem -= n as u64;
+    }
+    false
+}
+
+/// VODKA v0.8.1 environment.rs: TrueKeys requires WM_INPUT on the game window.
+fn apply_truekeys_compat(cmd: &mut Command, game_dir: &Path) {
+    if std::env::var_os("LARP_MOUSE_RAW_THREAD").is_some() {
+        return;
+    }
+    if game_dir.join("truekeys.ini").is_file() && different_loaders(game_dir) {
+        cmd.env("LARP_MOUSE_RAW_THREAD", "0");
+    }
+}
+
+fn detect_nvidia_arch() -> Option<&'static str> {
+    #[cfg(windows)]
+    {
+        use windows::Win32::Graphics::Dxgi::{
+            CreateDXGIFactory1, DXGI_ADAPTER_FLAG_SOFTWARE, IDXGIFactory1,
+        };
+        let factory = unsafe { CreateDXGIFactory1::<IDXGIFactory1>() }.ok()?;
+        for idx in 0.. {
+            let Ok(adapter) = unsafe { factory.EnumAdapters1(idx) } else {
+                break;
+            };
+            let Ok(desc) = unsafe { adapter.GetDesc1() } else {
+                continue;
+            };
+            if desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32 != 0 {
+                continue;
+            }
+            if desc.VendorId != 0x10de {
+                continue;
+            }
+            let end = desc
+                .Description
+                .iter()
+                .position(|&c| c == 0)
+                .unwrap_or(desc.Description.len());
+            let lower = String::from_utf16_lossy(&desc.Description[..end]).to_ascii_lowercase();
+            for word in lower.split_ascii_whitespace() {
+                match word {
+                    "blackwell" => return Some("blackwell"),
+                    "ada" => return Some("ada"),
+                    "quadro" => return Some("turing"),
+                    _ => {}
+                }
+            }
+            let compact = lower.replace(' ', "");
+            for (model, arch) in [
+                ("titanrtx", "turing"),
+                ("rtxa", "ampere"),
+                ("rtx2050", "ampere"),
+                ("rtx20", "turing"),
+                ("gtx16", "turing"),
+                ("rtx30", "ampere"),
+                ("rtx40", "ada"),
+                ("rtx50", "blackwell"),
+            ] {
+                if compact.contains(model) {
+                    return Some(arch);
+                }
+            }
+            return None;
+        }
+    }
+    None
+}
+
+/// VODKA v0.8.1 runtimes.rs: suppress MFG-Unlocker's first-launch overlay popup.
+fn mark_mfg_menu_seen(vodka_dir: &Path) {
+    let ini = vodka_dir.join("RTX40MFG-UI.ini");
+    let text = match fs::read_to_string(&ini) {
+        Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(_) => return,
+    };
+    let mut lines: Vec<String> = text.lines().map(str::to_owned).collect();
+    let mut section = String::new();
+    let mut overlay_end = None;
+    for (i, line) in lines.iter_mut().enumerate() {
+        let trimmed = line.trim();
+        if trimmed.starts_with('[') {
+            section = trimmed.to_ascii_lowercase();
+            continue;
+        }
+        if section == "[overlay]" {
+            overlay_end = Some(i + 1);
+            if let Some((k, v)) = trimmed.split_once('=') {
+                if k.trim().eq_ignore_ascii_case("FirstLaunchMenuShown") {
+                    if v.trim() == "1" {
+                        return;
+                    }
+                    *line = "FirstLaunchMenuShown=1".to_owned();
+                    let _ = fs::write(&ini, format!("{}\r\n", lines.join("\r\n")));
+                    return;
+                }
+            }
+        }
+    }
+    match overlay_end.or_else(|| {
+        lines
+            .iter()
+            .position(|l| l.trim().eq_ignore_ascii_case("[overlay]"))
+            .map(|i| i + 1)
+    }) {
+        Some(at) => lines.insert(at, "FirstLaunchMenuShown=1".to_owned()),
+        None => {
+            if lines.last().is_some_and(|l| !l.trim().is_empty()) {
+                lines.push(String::new());
+            }
+            lines.push("[Overlay]".to_owned());
+            lines.push("FirstLaunchMenuShown=1".to_owned());
+        }
+    }
+    let _ = fs::write(&ini, format!("{}\r\n", lines.join("\r\n")));
+}
+
 fn resolve_runtime_dir(
     vodka_dir: &Path,
     game_dir: Option<&Path>,
@@ -432,6 +681,7 @@ fn resolve_runtime_dir(
 ) -> Option<PathBuf> {
     let candidates = [
         Some(vodka_dir.join(folder)),
+        game_dir.map(|g| g.join("bin").join(folder)),
         game_dir.map(|g| g.join(folder)),
     ];
     for c in candidates.into_iter().flatten() {
@@ -443,18 +693,35 @@ fn resolve_runtime_dir(
     if fallback.is_dir() {
         return Some(fallback);
     }
-    game_dir.map(|g| g.join(folder)).filter(|p| p.is_dir())
+    game_dir
+        .map(|g| g.join("bin").join(folder))
+        .filter(|p| p.is_dir())
+        .or_else(|| game_dir.map(|g| g.join(folder)).filter(|p| p.is_dir()))
 }
 
-fn read_xess_fg_multiplier(data_dir: &Path) -> Option<&'static str> {
+struct SettingsFgState {
+    xess_mult: Option<&'static str>,
+    starts_dlss: bool,
+    neural_rendering: bool,
+}
+
+fn read_settings_fg_state(data_dir: &Path) -> SettingsFgState {
     let title_ini = data_dir.join("7952987A").join("settings.ini");
     let text = fs::read_to_string(&title_ini)
         .or_else(|_| fs::read_to_string(data_dir.join("settings.ini")))
-        .ok()?;
+        .unwrap_or_default();
     let mut fg_gen = String::new();
     let mut fg_mult = String::new();
-    for raw in text.lines() {
-        let line = raw.split('#').next().unwrap_or("").split(';').next().unwrap_or("").trim();
+    let mut neural_rendering = false;
+    for raw in text.trim_start_matches('\u{feff}').lines() {
+        let line = raw
+            .split('#')
+            .next()
+            .unwrap_or("")
+            .split(';')
+            .next()
+            .unwrap_or("")
+            .trim();
         if let Some((k, v)) = line.split_once('=') {
             let key = k.trim().to_ascii_lowercase();
             let val = v.trim().trim_matches('"').to_ascii_lowercase();
@@ -462,10 +729,12 @@ fn read_xess_fg_multiplier(data_dir: &Path) -> Option<&'static str> {
                 fg_gen = val;
             } else if key == "frame_generation" {
                 fg_mult = val;
+            } else if key == "neural_rendering" {
+                neural_rendering = val == "on";
             }
         }
     }
-    if fg_gen == "xess" {
+    let xess_mult = if fg_gen == "xess" {
         match fg_mult.as_str() {
             "2x" => Some("2"),
             "3x" => Some("3"),
@@ -474,6 +743,14 @@ fn read_xess_fg_multiplier(data_dir: &Path) -> Option<&'static str> {
         }
     } else {
         None
+    };
+    let starts_dlss = xess_mult.is_none()
+        && matches!(fg_mult.as_str(), "2x" | "3x" | "4x")
+        && (fg_gen.is_empty() || fg_gen == "default" || fg_gen == "dlss");
+    SettingsFgState {
+        xess_mult,
+        starts_dlss,
+        neural_rendering,
     }
 }
 
@@ -597,44 +874,65 @@ pub fn launch_vodka_direct(app: &tauri::AppHandle, vodka_dir: &Path, config: &Va
             cmd.env("LARP_MNK_BINDINGS", bindings);
         }
     }
-    let overlay_theme = cfg_str(config, "theme", "preset").unwrap_or("ember");
-    cmd.env("LARP_OVERLAY_THEME", overlay_theme);
+    cmd.env("LARP_OVERLAY_THEME", overlay_theme_env(config));
 
-    // 프레임 생성 (XeMFG 단독 모드 우선 → 아니면 기본 XeSS FG → 아니면 DLSS MFG Unlocker)
+    let console = resolve_console(config);
+    let fg_state = read_settings_fg_state(&data_dir);
+    let dlss_int8_opt = cfg_str(config, "launch", "dlssInt8")
+        .filter(|s| !s.eq_ignore_ascii_case("off"));
+    let nv_arch = detect_nvidia_arch();
+
+    // 프레임 생성 (XeMFG 단독 모드 우선 → 아니면 기본 XeSS FG → 아니면 DLSS INT8 / MFG Unlocker)
     let mfg_cfg_path = crate::mfg_config::config_path(vodka_dir);
     let mfg_status_path = vodka_dir.join("RTXMFG-Universal.status.json");
     let xemfg_standalone = crate::mfg_config::is_xemfg_standalone_enabled(vodka_dir);
+    let mut loaded_mfg = false;
     if xemfg_standalone {
         let _ = crate::mfg_config::sync_xemfg_runtime_files(vodka_dir);
-        // 내장 xefg(2x 하드캡) 대신 Streamline+MFGUnlocker(XeMFG standalone) 경로로 라우팅
-        // (LARP_DLSS_INT8은 MFGUnlocker와 NGX 후킹 충돌로 sl.common.dll_unloaded 크래시를 유발하므로 아래에서 자동 우회)
         cmd.env("LARP_FRAME_GENERATOR", "dlss")
             .env("RTX_MFG_CONFIG_PATH", &mfg_cfg_path)
             .env("RTX_MFG_STATUS_PATH", &mfg_status_path);
         if let Some(mfg) = resolve_mfg_unlocker(vodka_dir, game_dir.as_deref(), config, true) {
             cmd.env("LARP_MFG_UNLOCKER", mfg);
+            mark_mfg_menu_seen(vodka_dir);
+            loaded_mfg = true;
         }
         push_live_log("[INFO] XeMFG 단독 모드 활성: MFGUnlocker 로드 (NGX 충돌 방지를 위해 DLSS INT8 프록시 자동 우회)".into());
-    } else if let Some(mult) = read_xess_fg_multiplier(&data_dir) {
+    } else if let Some(mult) = fg_state.xess_mult {
         cmd.env("LARP_XESS_FG", mult);
-    } else if let Some(mfg) = resolve_mfg_unlocker(vodka_dir, game_dir.as_deref(), config, false) {
-        cmd.env("LARP_MFG_UNLOCKER", mfg)
-            .env("RTX_MFG_CONFIG_PATH", &mfg_cfg_path)
-            .env("RTX_MFG_STATUS_PATH", &mfg_status_path);
+    } else {
+        // VODKA v0.8.1 runtimes.rs: openNR pauses while MFGUnlocker runs on Turing/Ampere.
+        let int8_active = dlss_int8_opt.is_some();
+        let skip_mfg_for_opennr = matches!(nv_arch, Some("turing" | "ampere"))
+            && fg_state.neural_rendering
+            && !fg_state.starts_dlss;
+        if !int8_active && !skip_mfg_for_opennr {
+            if let Some(mfg) = resolve_mfg_unlocker(vodka_dir, game_dir.as_deref(), config, false) {
+                cmd.env("LARP_MFG_UNLOCKER", mfg)
+                    .env("RTX_MFG_CONFIG_PATH", &mfg_cfg_path)
+                    .env("RTX_MFG_STATUS_PATH", &mfg_status_path);
+                mark_mfg_menu_seen(vodka_dir);
+                loaded_mfg = true;
+            }
+        }
     }
 
-    // 해상도 / DLSS 프리셋 / INT8
-    if let Some(res) = cfg_str(config, "launch", "resolution").filter(|s| !s.eq_ignore_ascii_case("default")) {
+    // 해상도 (v0.8.1: Auto + Ultrawide 시 LARP_RESOLUTION 미지정으로 네이티브 울트라와이드 유지)
+    if let Some(res) = resolve_auto_resolution(config, console) {
         cmd.env("LARP_RESOLUTION", res);
     }
     if let Some(preset) = cfg_str(config, "launch", "dlssPreset").filter(|s| !s.eq_ignore_ascii_case("default")) {
         cmd.env("LARP_DLSS_PRESET", preset);
     }
-    if !xemfg_standalone {
-        if let Some(int8) = cfg_str(config, "launch", "dlssInt8").filter(|s| !s.eq_ignore_ascii_case("off")) {
+    if !xemfg_standalone && !loaded_mfg {
+        if let Some(int8) = dlss_int8_opt {
             let int8_dir = resolve_runtime_dir(vodka_dir, game_dir.as_deref(), "dlss-int8", "dlssg_sm86.dll")
                 .unwrap_or_else(|| vodka_dir.join("dlss-int8"));
-            cmd.env("LARP_DLSS_INT8", int8).env("LARP_DLSS_INT8_DIR", int8_dir);
+            cmd.env("LARP_DLSS_INT8", int8)
+                .env("LARP_DLSS_INT8_DIR", int8_dir);
+            if matches!(nv_arch, Some("turing" | "ampere")) {
+                cmd.env("LARP_DLSS_INT8_FG", "1");
+            }
         }
     }
 
@@ -650,18 +948,22 @@ pub fn launch_vodka_direct(app: &tauri::AppHandle, vodka_dir: &Path, config: &Va
         cmd.env("LARP_OWNED", owned.join(","));
     }
 
-    // 명시적 "1"/"0" 및 기본값 보장 변수
-    let rt_mode = cfg_str(config, "launch", "rt").unwrap_or("hardware");
+    // v0.8.1: LARP_RT는 항상 hardware로 고정
     let lazy_pipelines = cfg_bool(config, "launch", "lazyPipelines").unwrap_or(false);
     let perf_overlay = cfg_bool(config, "launch", "perfOverlay").unwrap_or(false);
     let ultrawide = cfg_bool(config, "launch", "ultrawide").unwrap_or(false);
-    cmd.env("LARP_RT", rt_mode)
+    cmd.env("LARP_RT", "hardware")
         .env("LARP_LAZY_PIPELINES", if lazy_pipelines { "1" } else { "0" })
         .env("LARP_PERF_OVERLAY", if perf_overlay { "1" } else { "0" })
         .env("LARP_ULTRAWIDE", if ultrawide { "1" } else { "0" });
 
-    if let Some(workers) = cfg_num_str(config, "launch", "subrenderWorkers") {
-        cmd.env("LARP_SUBRENDER_WORKERS", workers);
+    match resolve_subrender_workers(config) {
+        Some(workers) => {
+            cmd.env("LARP_SUBRENDER_WORKERS", workers);
+        }
+        None => {
+            cmd.env_remove("LARP_SUBRENDER_WORKERS");
+        }
     }
 
     // 모드 제어
@@ -694,9 +996,13 @@ pub fn launch_vodka_direct(app: &tauri::AppHandle, vodka_dir: &Path, config: &Va
     }
     if cfg_bool(config, "launch", "rainFix") == Some(true) {
         cmd.env("LARP_RAIN_FIX", "1");
+    } else {
+        cmd.env_remove("LARP_RAIN_FIX");
     }
     if cfg_bool(config, "launch", "rawMouseThread") == Some(true) {
         cmd.env("LARP_MOUSE_RAW_THREAD", "1");
+    } else if let Some(ref gd) = game_dir {
+        apply_truekeys_compat(&mut cmd, gd);
     }
     if cfg_bool(config, "launch", "disableEvail") == Some(true) {
         cmd.env("LARP_EVAIL", "0");
@@ -745,9 +1051,7 @@ pub fn launch_vodka_direct(app: &tauri::AppHandle, vodka_dir: &Path, config: &Va
     if let Some(ref gd) = game_dir {
         let game_exe = gd.join("game_scarlett_master.exe");
         if game_exe.is_file() {
-            let console = cfg_str(config, "launch", "console")
-                .filter(|c| c.eq_ignore_ascii_case("series-s") || c.eq_ignore_ascii_case("series-x"))
-                .unwrap_or("series-x");
+            let console = resolve_console(config);
             cmd.arg("run")
                 .arg(&game_exe)
                 .arg("--execute")
@@ -850,8 +1154,96 @@ pub fn prepare_shaders(
         cmd.env("LARP_SHADER_REPLACE", &shader_replace);
     }
 
-    cmd.arg("prepare-shaders");
-    match mode.unwrap_or("full") {
+    let data_dir = cfg_str(config, "paths", "dataDir")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| vodka_appdata_root().join("data"));
+    if data_dir.is_absolute() {
+        cmd.env("LARP_DATA_DIR", &data_dir);
+    }
+
+    let prep_mode = mode.unwrap_or("full");
+    let console = resolve_console(config);
+    // VODKA v0.8.1: balanced looks up Play's warm manifest, which hashes these env values.
+    if prep_mode == "balanced" {
+        let game_dir = cfg_str(config, "paths", "gameDir").map(PathBuf::from);
+        let dlss_dir = resolve_runtime_dir(vodka_dir, game_dir.as_deref(), "dlss", "nvngx_dlss.dll")
+            .unwrap_or_else(|| vodka_dir.join("dlss"));
+        let fsr_dir = resolve_runtime_dir(vodka_dir, game_dir.as_deref(), "fsr", "amd_fidelityfx_loader_dx12.dll")
+            .unwrap_or_else(|| vodka_dir.join("fsr"));
+        let xess_dir = resolve_runtime_dir(vodka_dir, game_dir.as_deref(), "xess", "libxess.dll")
+            .or_else(|| resolve_runtime_dir(vodka_dir, game_dir.as_deref(), "xess", "libxess_fg.dll"))
+            .unwrap_or_else(|| vodka_dir.join("xess"));
+        cmd.env("LARP_DLSS_PATH", dlss_dir)
+            .env("LARP_FSR_PATH", fsr_dir)
+            .env("LARP_XESS_PATH", xess_dir);
+        if let Some(sl_dir) = resolve_runtime_dir(vodka_dir, game_dir.as_deref(), "streamline", "sl.interposer.dll") {
+            cmd.env("LARP_STREAMLINE_DIR", sl_dir);
+        }
+        if let Some(res) = resolve_auto_resolution(config, console) {
+            cmd.env("LARP_RESOLUTION", res);
+        }
+        if let Some(preset) = cfg_str(config, "launch", "dlssPreset").filter(|s| !s.eq_ignore_ascii_case("default")) {
+            cmd.env("LARP_DLSS_PRESET", preset);
+        }
+        if let Some(int8) = cfg_str(config, "launch", "dlssInt8").filter(|s| !s.eq_ignore_ascii_case("off")) {
+            let int8_dir = resolve_runtime_dir(vodka_dir, game_dir.as_deref(), "dlss-int8", "dlssg_sm86.dll")
+                .unwrap_or_else(|| vodka_dir.join("dlss-int8"));
+            cmd.env("LARP_DLSS_INT8", int8).env("LARP_DLSS_INT8_DIR", int8_dir);
+            if matches!(detect_nvidia_arch(), Some("turing" | "ampere")) {
+                cmd.env("LARP_DLSS_INT8_FG", "1");
+            }
+        }
+        let mut owned = Vec::new();
+        if cfg_bool(config, "launch", "ultimateEdition") == Some(true) {
+            owned.push("9PN4LLBR8RCH");
+        }
+        if cfg_bool(config, "launch", "viceCityPack") == Some(true) {
+            owned.push("9PLVSSH8849X");
+        }
+        if !owned.is_empty() {
+            cmd.env("LARP_OWNED", owned.join(","));
+        }
+        let lazy_pipelines = cfg_bool(config, "launch", "lazyPipelines").unwrap_or(false);
+        let perf_overlay = cfg_bool(config, "launch", "perfOverlay").unwrap_or(false);
+        let ultrawide = cfg_bool(config, "launch", "ultrawide").unwrap_or(false);
+        cmd.env("LARP_RT", "hardware")
+            .env("LARP_LAZY_PIPELINES", if lazy_pipelines { "1" } else { "0" })
+            .env("LARP_PERF_OVERLAY", if perf_overlay { "1" } else { "0" })
+            .env("LARP_ULTRAWIDE", if ultrawide { "1" } else { "0" });
+        if let Some(workers) = resolve_subrender_workers(config) {
+            cmd.env("LARP_SUBRENDER_WORKERS", workers);
+        }
+        if cfg_bool(config, "launch", "hidePipelineBanner") == Some(true) {
+            cmd.env("LARP_HIDE_PIPELINE_BANNER", "1");
+        }
+        if let Some(lang) = cfg_str(config, "launch", "gameLanguage").filter(|s| !s.eq_ignore_ascii_case("auto")) {
+            cmd.env("LARP_GAME_LANGUAGE", lang);
+        }
+        if cfg_bool(config, "launch", "allowTearing") == Some(false) {
+            cmd.env("LARP_NO_TEARING", "1");
+        }
+        if cfg_bool(config, "launch", "vsync") == Some(true) {
+            cmd.env("LARP_VSYNC", "1");
+        }
+        if cfg_bool(config, "launch", "asyncCompute") == Some(false) {
+            cmd.env("LARP_ASYNC_COMPUTE", "0");
+        }
+        if cfg_bool(config, "launch", "weatherFix") == Some(true) {
+            cmd.env("LARP_WEATHER_FIX", "1");
+        }
+        if let Some(bias) = cfg_num_str(config, "launch", "mipBias") {
+            cmd.env("LARP_MIP_BIAS", bias);
+        }
+        if let Some(mb) = cfg_num_str(config, "launch", "keptMipsMb") {
+            cmd.env("LARP_KEPT_MIPS_MB", mb);
+        }
+        if let Some(cap) = cfg_num_str(config, "launch", "dstorageCacheGb") {
+            cmd.env("LARP_DSTORAGE_CACHE_GB", cap);
+        }
+    }
+
+    cmd.arg("prepare-shaders").args(["--console", console]);
+    match prep_mode {
         "fast" => {}
         "balanced" => {
             cmd.args(["--prepare-mode", "balanced"]);

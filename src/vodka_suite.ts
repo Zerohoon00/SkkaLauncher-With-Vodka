@@ -16,6 +16,7 @@ interface RuntimeItem {
   name: string;
   description: string;
   installed: boolean;
+  optional?: boolean;
   file_count: number;
   size_bytes: number;
   install_url: string;
@@ -784,7 +785,11 @@ export function setupVodkaSuite(ctx: VodkaSuiteCtx) {
   const themeSel = el("gfx-overlay-theme") as HTMLSelectElement | null;
   if (themeSel) {
     void invoke<{ preset?: string }>("get_vodka_theme")
-      .then((res) => { if (res?.preset) themeSel.value = res.preset.toLowerCase(); })
+      .then((res) => {
+        const p = res?.preset?.toLowerCase() ?? "ember";
+        const hasOpt = Array.from(themeSel.options).some((o) => o.value === p);
+        themeSel.value = hasOpt ? p : "ember";
+      })
       .catch(() => { themeSel.value = "ember"; });
     themeSel.addEventListener("change", () => {
       void invoke("save_vodka_theme", { preset: themeSel.value })
@@ -911,8 +916,8 @@ export function setupVodkaSuite(ctx: VodkaSuiteCtx) {
         const right = document.createElement("div");
         right.className = "inline-actions";
         const pill = document.createElement("span");
-        pill.className = `status-pill ${r.installed ? "ok" : "warn"}`;
-        pill.textContent = r.installed ? "설치됨" : "미설치";
+        pill.className = `status-pill ${r.installed ? "ok" : r.optional ? "" : "warn"}`;
+        pill.textContent = r.installed ? "설치됨" : r.optional ? "선택" : "미설치";
 
         const btn = document.createElement("button");
         btn.type = "button";
@@ -945,7 +950,7 @@ export function setupVodkaSuite(ctx: VodkaSuiteCtx) {
   el("btn-install-missing-runtimes")?.addEventListener("click", async () => {
     const dir = ctx.getVodkaDir();
     if (!dir) return;
-    const missing = lastRuntimes.filter((r) => !r.installed);
+    const missing = lastRuntimes.filter((r) => !r.installed && !r.optional);
     if (missing.length === 0) {
       ctx.showToast("모든 필수 런타임이 이미 설치되어 있어요.");
       return;

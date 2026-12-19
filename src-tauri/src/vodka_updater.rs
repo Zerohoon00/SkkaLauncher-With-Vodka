@@ -44,6 +44,20 @@ struct Asset {
     #[serde(default)] size: Option<u64>,
 }
 
+fn pick_windows_zip(assets: Vec<Asset>) -> Option<Asset> {
+    let mut fallback = None;
+    for a in assets {
+        let low = a.name.to_ascii_lowercase();
+        if low == "vodka-win64.zip" {
+            return Some(a);
+        }
+        if fallback.is_none() && low.ends_with(".zip") {
+            fallback = Some(a);
+        }
+    }
+    fallback
+}
+
 fn http_client(secs: u64) -> Result<Client> {
     Ok(Client::builder().user_agent(UA).timeout(Duration::from_secs(secs)).build()?)
 }
@@ -68,7 +82,7 @@ pub fn check_vodka_update(vodka_dir: &Path, current_version: Option<&str>) -> Vo
         });
         match res {
             Ok(rels) => if let Some(rel) = rels.into_iter().find(|r| !r.draft) {
-                let asset = rel.assets.into_iter().find(|a| a.name.to_ascii_lowercase().ends_with(".zip"));
+                let asset = pick_windows_zip(rel.assets);
                 let latest = (!rel.tag_name.is_empty()).then_some(rel.tag_name.clone());
                 let update_available = latest.as_deref().is_some_and(|l| is_newer(&current, l));
                 let release_name = rel.name.filter(|s| !s.is_empty()).unwrap_or(rel.tag_name);
@@ -200,10 +214,7 @@ pub fn list_vodka_releases(current_version: Option<&str>) -> Result<Vec<VodkaRel
 
         let mut items = Vec::new();
         for rel in list.into_iter().filter(|r| !r.draft) {
-            let Some(zip_asset) = rel
-                .assets
-                .into_iter()
-                .find(|a| a.name.to_ascii_lowercase().ends_with(".zip"))
+            let Some(zip_asset) = pick_windows_zip(rel.assets)
             else {
                 continue;
             };

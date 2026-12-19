@@ -45,6 +45,7 @@ const CHOICE_LABELS: Readonly<Record<string, string>> = {
   xess_fg: "XeSS FG",
   rcas: "AMD RCAS (기본)",
   cas: "AMD CAS",
+  nis: "NVIDIA NIS",
   "2x": "2×",
   "3x": "3×",
   "4x": "4×",
@@ -63,6 +64,10 @@ const CHOICE_LABELS: Readonly<Record<string, string>> = {
   strong: "강함",
   static: "고정",
   dynamic: "다이나믹",
+  linear: "선형 (Linear)",
+  quadratic: "2차 곡선 (Quadratic)",
+  launcher: "런처 설정 따름",
+  always: "항상 표시",
 
   // 텍스처 디테일 단계 (Vodka v0.7.0)
   "1_level_down": "1단계 낮춤 (-1 · VRAM 절약)",
@@ -97,6 +102,16 @@ const CONTEXT_CHOICE_LABELS: Readonly<
     dlss: "NVIDIA DLSS",
     fsr: "AMD FSR",
     xess: "Intel XeSS",
+  },
+  perf_alerts: {
+    auto: "자동 (문제 시 표시 · F11 닫기)",
+    always: "항상 표시 (상단 병목 표시)",
+    off: "끄기",
+  },
+  rain_fix: {
+    default: "런처 설정 따름",
+    off: "끄기 (강제)",
+    on: "켜기 (강제)",
   },
 };
 

@@ -82,13 +82,23 @@ pub fn skuza_config_path() -> Result<PathBuf> {
         .join("launcher-config.json"))
 }
 
+pub fn read_skuza_config_value() -> Value {
+    skuza_config_path()
+        .ok()
+        .and_then(|p| fs::read_to_string(p).ok())
+        .and_then(|s| serde_json::from_str(s.trim_start_matches('\u{feff}')).ok())
+        .filter(Value::is_object)
+        .unwrap_or_else(|| Value::Object(Map::new()))
+}
+
 pub fn load_vodka_launch_json() -> Result<Value> {
     let path = skuza_config_path()?;
     if !path.is_file() {
         return Ok(Value::Object(Map::new()));
     }
     let s = fs::read_to_string(&path).context("VODKA 설정 파일 읽기 실패")?;
-    let v: Value = serde_json::from_str(&s).context("VODKA 설정 JSON 파싱 실패")?;
+    let v: Value = serde_json::from_str(s.trim_start_matches('\u{feff}'))
+        .context("VODKA 설정 JSON 파싱 실패")?;
     Ok(v.get("launch").cloned().unwrap_or_else(|| Value::Object(Map::new())))
 }
 
@@ -96,7 +106,8 @@ pub fn save_vodka_launch_json(launch: Value) -> Result<()> {
     let path = skuza_config_path()?;
     let mut root: Value = if path.is_file() {
         let s = fs::read_to_string(&path).unwrap_or_else(|_| "{}".to_string());
-        serde_json::from_str(&s).unwrap_or_else(|_| Value::Object(Map::new()))
+        serde_json::from_str(s.trim_start_matches('\u{feff}'))
+            .unwrap_or_else(|_| Value::Object(Map::new()))
     } else {
         Value::Object(Map::new())
     };

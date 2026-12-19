@@ -206,7 +206,7 @@ fn load_skuza_config() -> SkuzaConfig {
         .ok()
         .map(|d| d.join("app.skuza.vodka").join("launcher-config.json"))
         .and_then(|p| fs::read_to_string(p).ok())
-        .and_then(|s| serde_json::from_str(&s).ok())
+        .and_then(|s| serde_json::from_str(s.trim_start_matches('\u{feff}')).ok())
         .unwrap_or_default()
 }
 
@@ -2097,11 +2097,7 @@ fn exit_app(app: tauri::AppHandle) {
 
 #[tauri::command]
 fn launch_vodka_direct(app: tauri::AppHandle, vodka_dir: String) -> Result<u32, String> {
-    let config: serde_json::Value = extras::skuza_config_path()
-        .ok()
-        .and_then(|p| fs::read_to_string(p).ok())
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_else(|| serde_json::Value::Object(serde_json::Map::new()));
+    let config = extras::read_skuza_config_value();
     vodka_direct::launch_vodka_direct(&app, Path::new(vodka_dir.trim()), &config)
         .map_err(|e| e.to_string())
 }
@@ -2114,11 +2110,7 @@ fn get_play_telemetry(vodka_dir: Option<String>) -> vodka_direct::PlayTelemetry 
 
 #[tauri::command]
 fn prepare_shaders(app: tauri::AppHandle, vodka_dir: String, mode: Option<String>) -> Result<u32, String> {
-    let config: serde_json::Value = extras::skuza_config_path()
-        .ok()
-        .and_then(|p| fs::read_to_string(p).ok())
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_else(|| serde_json::Value::Object(serde_json::Map::new()));
+    let config = extras::read_skuza_config_value();
     vodka_direct::prepare_shaders(&app, Path::new(vodka_dir.trim()), &config, mode.as_deref())
         .map_err(|e| e.to_string())
 }
@@ -2290,24 +2282,33 @@ async fn apply_nvidia_profile(vodka_dir: String) -> Result<(), String> {
     .map_err(|e| e.to_string())?
 }
 
+const VALID_VODKA_THEMES: &[&str] = &[
+    "ember", "obsidian", "paper", "vice", "ocean", "leonida", "zinc", "chalk",
+];
+
 #[tauri::command]
 fn get_vodka_theme() -> Result<serde_json::Value, String> {
-    let preset = extras::skuza_config_path()
-        .ok()
-        .and_then(|p| fs::read_to_string(p).ok())
-        .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
-        .and_then(|v| v.get("theme")?.get("preset")?.as_str().map(str::to_string))
+    let preset = extras::read_skuza_config_value()
+        .get("theme")
+        .and_then(|t| t.get("preset"))
+        .and_then(|v| v.as_str())
+        .map(|s| s.trim().to_ascii_lowercase())
+        .filter(|s| VALID_VODKA_THEMES.contains(&s.as_str()))
         .unwrap_or_else(|| "ember".to_string());
     Ok(serde_json::json!({ "preset": preset }))
 }
 
 #[tauri::command]
 fn save_vodka_theme(preset: String) -> Result<(), String> {
+    let clean = preset.trim().to_ascii_lowercase();
+    if !VALID_VODKA_THEMES.contains(&clean.as_str()) {
+        return Err(format!(
+            "지원하지 않는 VODKA v0.8.1 테마 프리셋이에요: {clean} (허용: {})",
+            VALID_VODKA_THEMES.join(", ")
+        ));
+    }
     let path = extras::skuza_config_path().map_err(|e| e.to_string())?;
-    let mut root: serde_json::Value = fs::read_to_string(&path)
-        .ok()
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_else(|| serde_json::json!({}));
+    let mut root = extras::read_skuza_config_value();
     if !root.is_object() {
         root = serde_json::json!({});
     }
@@ -2319,7 +2320,7 @@ fn save_vodka_theme(preset: String) -> Result<(), String> {
     theme
         .as_object_mut()
         .unwrap()
-        .insert("preset".to_string(), serde_json::Value::String(preset.trim().to_string()));
+        .insert("preset".to_string(), serde_json::Value::String(clean));
     if let Some(parent) = path.parent() {
         let _ = fs::create_dir_all(parent);
     }
@@ -2329,11 +2330,7 @@ fn save_vodka_theme(preset: String) -> Result<(), String> {
 
 #[tauri::command]
 fn open_vodka_folder(folder: String) -> Result<(), String> {
-    let config: serde_json::Value = extras::skuza_config_path()
-        .ok()
-        .and_then(|p| fs::read_to_string(p).ok())
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_else(|| serde_json::Value::Object(serde_json::Map::new()));
+    let config = extras::read_skuza_config_value();
     vodka_direct::open_vodka_subdir(&config, &folder).map_err(|e| e.to_string())
 }
 
@@ -3124,6 +3121,14 @@ fn save_mod_hotkey(
 }
 
 fn main() {
+    // Keep stray mod proxy DLLs (winmm.dll, dxgi.dll, etc.) next to the launcher out of this process.
+    // Process-local: child vodka.exe keeps normal DLL search so mods continue to work (VODKA v0.8.1 parity).
+    #[cfg(windows)]
+    unsafe {
+        let _ = windows::Win32::System::LibraryLoader::SetDefaultDllDirectories(
+            windows::Win32::System::LibraryLoader::LOAD_LIBRARY_SEARCH_SYSTEM32,
+        );
+    }
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {

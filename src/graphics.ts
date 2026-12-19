@@ -331,11 +331,26 @@ export function setupGraphics(
 
   // 정적 boolean 토글 동기화
   const staticSegs = Array.from(document.querySelectorAll<HTMLElement>(".seg-toggle[data-seg-bool]"));
+  // VODKA v0.8.1 LaunchOptions::default() 기준 기본값이 true인 boolean 키
+  const DEFAULT_TRUE_BOOL_KEYS = new Set([
+    "skipIntro",
+    "autoMinimize",
+    "autoRuntimes",
+    "allowTearing",
+    "asyncCompute",
+    "dsTriggers",
+    "dsHaptics",
+    "useMfgUnlocker",
+  ]);
+  const resolveBoolLaunch = (launch: Record<string, unknown>, key: string): boolean => {
+    const raw = launch[key];
+    return typeof raw === "boolean" ? raw : DEFAULT_TRUE_BOOL_KEYS.has(key);
+  };
   const syncStaticSegs = (launch: Record<string, unknown>): void => {
     for (const wrap of staticSegs) {
       const key = wrap.dataset.segBool;
       if (!key) continue;
-      const val = Boolean(launch[key]);
+      const val = resolveBoolLaunch(launch, key);
       wrap.querySelectorAll<HTMLButtonElement>(".seg-btn").forEach((b) => {
         b.classList.toggle("active", (b.dataset.val === "true") === val);
       });
@@ -366,13 +381,14 @@ export function setupGraphics(
     for (const [key, rawValue] of Object.entries(launch)) {
       const el = document.getElementById(`gfx-${key}`);
       if (!isFormControl(el)) continue;
+      const effectiveVal = key === "rt" ? "hardware" : rawValue;
       if (el instanceof HTMLInputElement) {
-        if (el.type === "checkbox") el.checked = Boolean(rawValue);
-        else el.value = rawValue == null ? "" : String(rawValue);
+        if (el.type === "checkbox") el.checked = Boolean(effectiveVal);
+        else el.value = effectiveVal == null ? "" : String(effectiveVal);
       } else if (el instanceof HTMLSelectElement) {
-        setSelectValue(el, rawValue == null ? "" : String(rawValue));
+        setSelectValue(el, effectiveVal == null ? "" : String(effectiveVal));
       } else {
-        el.value = rawValue == null ? "" : String(rawValue);
+        el.value = effectiveVal == null ? "" : String(effectiveVal);
       }
     }
   };
@@ -407,6 +423,8 @@ export function setupGraphics(
         result[key] = el.value;
       }
     }
+    // VODKA v0.8.1: rt는 항상 hardware로 정규화
+    result.rt = "hardware";
     return result;
   };
 

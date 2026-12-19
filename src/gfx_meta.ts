@@ -40,11 +40,33 @@ export const GFX_META: Record<string, GfxMeta> = {
     section: 'picture',
     isToggle: true,
   },
+  hdr_peak_brightness: {
+    label: 'HDR 최대 밝기 (nits)',
+    desc: 'HDR 하이라이트 최대 밝기를 모니터 사양에 맞게 지정해요. (게임 기본 1000)',
+    section: 'picture',
+    choices: ['400', '500', '600', '700', '800', '900', '1000', '1100', '1200', '1300', '1400', '1500', '1600', '1700', '1800', '1900', '2000', '2500', '3000', '4000'],
+  },
+  hdr_black_level: {
+    label: 'HDR 블랙 레벨',
+    desc: 'HDR 암부 깊이를 조절해요. 낮출수록 더 깊은 검정이 표현돼요. (게임 기본 50)',
+    section: 'picture',
+  },
+  hdr_brightness: {
+    label: 'HDR 전체 밝기',
+    desc: '하이라이트 상한은 유지하면서 HDR 화면 전체 밝기를 조절해요. (게임 기본 50)',
+    section: 'picture',
+  },
+  hdr_paper_white: {
+    label: 'HDR HUD 밝기 (nits)',
+    desc: 'HDR 출력 시 게임 HUD·메뉴·F9/F10 오버레이의 기준 밝기(nits)예요. (기본 150)',
+    section: 'picture',
+    choices: ['80', '100', '120', '150', '180', '203', '250', '300', '400', '500'],
+  },
   frame_rate: {
     label: '최대 프레임 제한',
     desc: '게임이 목표로 하는 초당 프레임 상한(FPS)이에요.',
     section: 'picture',
-    choices: ['20', '30', '40', '60'],
+    choices: ['20', '30', '40', '60', '120'],
   },
   upscaler: {
     label: '업스케일러',
@@ -71,16 +93,28 @@ export const GFX_META: Record<string, GfxMeta> = {
     section: 'picture',
   },
   upscaler_sharpener: {
-    label: 'DLSS 샤프닝 필터',
-    desc: 'DLSS와 함께 사용할 샤프닝 필터예요. RCAS(안티링잉·기본) 또는 CAS(미세 대비 강조) 중 선택해요.',
+    label: '업스케일러 샤프닝 필터',
+    desc: 'RCAS(기본)와 NIS는 DLSS·FSR에서, CAS는 DLSS 전용으로 동작해요. 인게임 즉시 전환돼요.',
     section: 'picture',
-    choices: ['rcas', 'cas'],
+    choices: ['rcas', 'cas', 'nis'],
   },
   ray_reconstruction: {
     label: 'DLSS 레이 리컨스트럭션',
     desc: 'AI 디노이저로 레이 트레이싱 반사·그림자 노이즈를 줄여요. (RTX GPU 및 nvngx_dlssd.dll 필요)',
     section: 'picture',
     isToggle: true,
+  },
+  neural_rendering: {
+    label: 'Neural Rendering (DLSS 5 · 실험적)',
+    desc: '기본 꺼짐. 업스케일러 및 런타임(dlss-nr / dlss-nr-compat) 설치 필요. RTX 20/30에서는 openNR 활성 시 MFG Unlocker 자동 로드가 생략돼요.',
+    section: 'picture',
+    isToggle: true,
+  },
+  neural_rendering_scale: {
+    label: 'Neural Rendering 모델 해상도',
+    desc: '낮출수록 GPU 부하와 미세 디테일이 줄어드리며 화면 출력 해상도는 유지돼요.',
+    section: 'picture',
+    choices: ['100%', '75%', '50%', '25%'],
   },
   frame_generation: {
     label: '프레임 생성',
@@ -102,9 +136,15 @@ export const GFX_META: Record<string, GfxMeta> = {
   },
   frame_warp: {
     label: 'Reflex 2 Frame Warp (실험적)',
-    desc: '출력 직전 최신 카메라 조준에 맞춰 3D 화면을 보정해요(HUD 제외). nvngx_latewarp.dll 필요, FG 꺼짐 권장.',
+    desc: '출력 직전 최신 카메라 조준에 맞춰 3D 화면을 보정해요(HUD 제외). RTX, nvngx_latewarp.dll, 업스케일러 필요 (DLSS FG 호환, FSR/XeSS FG 미지원).',
     section: 'picture',
     isToggle: true,
+  },
+  frame_warp_reach: {
+    label: 'Frame Warp 최대 보정 각도',
+    desc: '한 프레임을 회전 보정할 최대 각도(도)예요. 기본값 1.9° 초과 시 가장자리 뭉개짐이 늘 수 있어요.',
+    section: 'picture',
+    choices: ['1.0', '1.5', '1.9', '2.5', '3.0', '4.0'],
   },
   texture_detail: {
     label: '텍스처 디테일',
@@ -206,10 +246,44 @@ export const GFX_META: Record<string, GfxMeta> = {
     desc: '프레임당 모니터 주사 횟수(1~4)예요. 최대 프레임 제한이 0일 때만 적용돼요.',
     section: 'picture',
   },
+  rain_fix: {
+    label: '자유 탐험 빗줄기 복구 (F10 실시간 재정의)',
+    desc: '기본값은 런처 설정을 따르며, 켜기/끄기 선택 시 인게임에서 즉시 재정의돼요.',
+    section: 'picture',
+    choices: ['off', 'on'],
+  },
   panel_scale: {
     label: '성능 오버레이 크기 (F9)',
     desc: '인게임 F9 성능 오버레이 패널과 글자 크기를 75%~200%로 조절해요.',
     section: 'picture',
+  },
+  perf_alerts: {
+    label: '성능 알림 (Perf Alerts · F11 닫기)',
+    desc: '자동은 VRAM·메모리·셰이더 컴파일로 프레임이 떨어질 때만 경고해요(F11로 숨김). 항상 표시는 상단에 병목 요인을 띄워요.',
+    section: 'picture',
+    choices: ['auto', 'always', 'off'],
+  },
+  left_stick_sensitivity: {
+    label: '왼쪽 스틱 감도 (패드 전용)',
+    desc: '컨트롤러 왼쪽 스틱(이동·조향)의 최대 입력 비율(25%~200%)을 조절해요.',
+    section: 'picture',
+  },
+  left_stick_curve: {
+    label: '왼쪽 스틱 응답 곡선 (패드 전용)',
+    desc: '2차 곡선은 미세한 움직임을 부드럽게 하며 최대 입력 세기는 유지해요.',
+    section: 'picture',
+    choices: ['linear', 'quadratic'],
+  },
+  right_stick_sensitivity: {
+    label: '오른쪽 스틱 감도 (패드 전용)',
+    desc: '컨트롤러 오른쪽 스틱(카메라 회전)의 최대 입력 비율(25%~200%)을 조절해요.',
+    section: 'picture',
+  },
+  right_stick_curve: {
+    label: '오른쪽 스틱 응답 곡선 (패드 전용)',
+    desc: '2차 곡선은 미세한 카메라 조준을 부드럽게 하며 최대 회전 속도는 유지해요.',
+    section: 'picture',
+    choices: ['linear', 'quadratic'],
   },
 
   // =========================================================================

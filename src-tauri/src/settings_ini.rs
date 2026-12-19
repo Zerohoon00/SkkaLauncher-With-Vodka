@@ -176,15 +176,23 @@ pub fn save_settings_ini(path: &Path, values: &BTreeMap<String, String>) -> Resu
         }
     }
 
-    let unwritten: Vec<String> = values
-        .iter()
-        .filter(|(k, _)| !written_keys.contains(*k))
-        .map(|(k, v)| format!("{k} = {v}"))
-        .collect();
+    let mut unwritten_picture: Vec<String> = Vec::new();
+    let mut unwritten_untested: Vec<String> = Vec::new();
+    for (k, v) in values {
+        if written_keys.contains(k) {
+            continue;
+        }
+        let line = format!("{k} = {v}");
+        if is_untested_key(k) {
+            unwritten_untested.push(line);
+        } else {
+            unwritten_picture.push(line);
+        }
+    }
 
-    if !unwritten.is_empty() {
+    if !unwritten_picture.is_empty() {
         if let Some(idx) = picture_insert_idx {
-            for (offset, entry) in unwritten.into_iter().enumerate() {
+            for (offset, entry) in unwritten_picture.into_iter().enumerate() {
                 output_lines.insert(idx + offset, entry);
             }
         } else {
@@ -194,7 +202,30 @@ pub fn save_settings_ini(path: &Path, values: &BTreeMap<String, String>) -> Resu
                 }
             }
             output_lines.push("[picture]".to_string());
-            output_lines.extend(unwritten);
+            output_lines.extend(unwritten_picture);
+        }
+    }
+
+    if !unwritten_untested.is_empty() {
+        if let Some(pos) = output_lines
+            .iter()
+            .rposition(|l| l.trim().eq_ignore_ascii_case("[untested]"))
+        {
+            let end = output_lines[pos + 1..]
+                .iter()
+                .position(|l| l.trim_start().starts_with('['))
+                .map_or(output_lines.len(), |n| pos + 1 + n);
+            for (offset, entry) in unwritten_untested.into_iter().enumerate() {
+                output_lines.insert(end + offset, entry);
+            }
+        } else {
+            if let Some(last) = output_lines.last() {
+                if !last.trim().is_empty() {
+                    output_lines.push(String::new());
+                }
+            }
+            output_lines.push("[untested]".to_string());
+            output_lines.extend(unwritten_untested);
         }
     }
 
@@ -420,6 +451,93 @@ pub fn get_settings_ini_mtime(path: &Path) -> u64 {
         .unwrap_or(0)
 }
 
+fn is_untested_key(key: &str) -> bool {
+    matches!(
+        key.to_ascii_lowercase().as_str(),
+        "desired_fps"
+            | "directional_shadow_quality"
+            | "global_illumination_quality"
+            | "graphics_quality_preset"
+            | "lighting_quality"
+            | "local_shadow_quality"
+            | "mirror_quality"
+            | "particle_quality"
+            | "reflection_quality"
+            | "subsurface_scatter_quality"
+            | "tessellation"
+            | "texture_quality"
+            | "volumetrics_quality"
+            | "water_quality"
+            | "async_compute_enabled"
+            | "alpha_transmission"
+            | "bvh_quality"
+            | "damage_models_enabled"
+            | "decal_quality"
+            | "decoration_resolution_shift"
+            | "deepsurface_quality"
+            | "directional_screen_space_shadow_quality"
+            | "fur_display_quality"
+            | "grass_lod"
+            | "hair_gpu_memory_budget"
+            | "hair_simulation_quality"
+            | "lod_scale"
+            | "tex_lod_scale_global"
+            | "tex_lod_scale_mat_high"
+            | "tex_lod_scale_mat_med"
+            | "tex_lod_scale_mat_low"
+            | "tex_lod_scale_buildings"
+            | "tex_lod_scale_objects"
+            | "tex_lod_scale_hd"
+            | "tex_lod_scale_orphan_hd"
+            | "tex_lod_scale_lod"
+            | "tex_lod_scale_slod1"
+            | "tex_lod_scale_slod2"
+            | "tex_lod_scale_slod3"
+            | "tex_lod_scale_slod4"
+            | "small_cull_threshold"
+            | "max_tex_upgrades_per_frame"
+            | "texture_streaming_quality"
+            | "lens_flares_screen_res_div_exponent"
+            | "ped_max_texture_quality"
+            | "ped_prop_max_texture_quality"
+            | "pom_quality"
+            | "rt_directional_shadows"
+            | "rt_local_shadows"
+            | "rt_lod_light_shadows"
+            | "rt_dynamic_shadows"
+            | "shadow_alpha_shadow_quality"
+            | "shadow_alpha_tinted_shadows"
+            | "shadow_grass_shadows"
+            | "shadow_long_shadows"
+            | "shadow_particle_shadows"
+            | "shadow_soft_shadows"
+            | "sharpen_intensity"
+            | "ssro_sample_count"
+            | "transfer_queues_enabled"
+            | "tree_quality"
+            | "tree_tessellation_enabled"
+            | "imposter_quality"
+            | "vehicle_lod_bias"
+            | "vehicle_max_texture_quality"
+            | "vehicle_hd_count"
+            | "volumetrics_lighting_quality"
+            | "volumetrics_raymarch_resolution_unclamped"
+            | "water_lighting_quality"
+            | "water_reflection_res_x"
+            | "water_reflection_res_y"
+            | "water_reflection_ssr"
+            | "water_simulation_quality"
+            | "water_surface_wave_sim_quality"
+            | "water_tessellation_quality"
+            | "weapon_max_texture_quality"
+            | "world_height_shadow_quality"
+            | "map_msaa"
+            | "vrs_enabled"
+            | "timecycle_quality"
+            | "manual_mip_bias"
+    )
+}
+
 fn known_choices(key: &str) -> Vec<String> {
     let list: &[&str] = match key.to_ascii_lowercase().as_str() {
         "resolution" => &[
@@ -436,7 +554,7 @@ fn known_choices(key: &str) -> Vec<String> {
             "1280x720",
         ],
         "display_mode" => &["borderless", "windowed"],
-        "frame_rate" => &["20", "30", "40", "60"],
+        "frame_rate" => &["20", "30", "40", "60", "120"],
         "upscaler" => &["off", "dlss", "fsr", "xess"],
         "upscaler_mode" => &[
             "native",
@@ -446,25 +564,56 @@ fn known_choices(key: &str) -> Vec<String> {
             "performance",
             "ultra performance",
         ],
-        "upscaler_sharpener" => &["rcas", "cas"],
+        "upscaler_sharpening" => &[
+            "off", "0.1", "0.2", "0.3", "0.4", "0.5", "0.6", "0.7", "0.8", "0.9", "1",
+        ],
+        "upscaler_sharpener" => &["rcas", "cas", "nis"],
+        "hdr_peak_brightness" => &[
+            "400", "500", "600", "700", "800", "900", "1000", "1100", "1200", "1300",
+            "1400", "1500", "1600", "1700", "1800", "1900", "2000", "2500", "3000", "4000",
+        ],
+        "hdr_black_level" | "hdr_brightness" => &[
+            "0", "5", "10", "15", "20", "25", "30", "35", "40", "45", "50",
+            "55", "60", "65", "70", "75", "80", "85", "90", "95", "100",
+        ],
+        "hdr_paper_white" => &["80", "100", "120", "150", "180", "203", "250", "300", "400", "500"],
         "frame_generation" => &["off", "2x", "3x", "4x"],
         "frame_generator" => &["dlss", "fsr", "xess"],
         "reflex" => &["off", "on", "boost"],
         "texture_detail" => &["full", "1 level down", "2 levels down"],
+        "first_person_fov" => &[
+            "70", "71", "72", "73", "74", "75", "76", "77", "78", "79",
+            "80", "81", "82", "83", "84", "85", "86", "87", "88", "89",
+            "90", "91", "92", "93", "94", "95", "96", "97", "98", "99",
+            "100", "101", "102", "103", "104", "105", "106", "107", "108", "109",
+            "110", "111", "112", "113", "114", "115", "116", "117", "118", "119", "120",
+        ],
+        "draw_scale" => &["20%", "30%", "40%", "50%", "60%", "70%", "80%", "90%", "100%", "125%", "150%"],
+        "crowd_density" | "traffic_density" => &[
+            "0%", "10%", "25%", "40%", "50%", "65%", "75%", "85%", "100%", "125%", "150%",
+        ],
         "scaling_mode" => &[
             "1/1", "1/2", "2/3", "3/4", "4/5", "5/6", "7/8", "9/10", "11/12", "14/15", "29/30",
         ],
         "taa" => &["0", "1", "2"],
+        "motion_blur_limit" => &["4", "8", "12", "16", "24", "32"],
+        "motion_blur_scale" => &["0.25", "0.5", "0.75", "1", "1.5", "2"],
+        "gamma" => &[
+            "0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15",
+            "16", "17", "18", "19", "20", "21", "22", "23", "24", "25", "26", "27", "28", "29", "30",
+        ],
         "sync_interval" => &["1", "2", "3", "4"],
         "panel_scale" => &["75%", "100%", "125%", "150%", "200%"],
+        "perf_alerts" => &["auto", "always", "off"],
         "neural_rendering_scale" => &["100%", "75%", "50%", "25%"],
         "frame_warp_reach" => &["1.0", "1.5", "1.9", "2.5", "3.0", "4.0"],
         "left_stick_sensitivity" | "right_stick_sensitivity" => &[
-            "25%", "50%", "75%", "100%", "125%", "150%", "175%", "200%",
+            "25%", "50%", "60%", "70%", "80%", "90%", "100%", "110%", "120%", "130%", "140%", "150%", "175%", "200%",
         ],
         "left_stick_curve" | "right_stick_curve" => &["linear", "quadratic"],
         "hdr"
         | "ray_reconstruction"
+        | "neural_rendering"
         | "frame_warp"
         | "rain_fix"
         | "motion_blur"
