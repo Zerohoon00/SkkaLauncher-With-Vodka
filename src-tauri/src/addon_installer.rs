@@ -207,6 +207,11 @@ pub(crate) fn extract_7z_to_dir(archive_path: &Path, dest_dir: &Path) -> Result<
     fs::create_dir_all(dest_dir)
         .with_context(|| format!("압축 해제 폴더 생성 실패: {}", dest_dir.display()))?;
 
+    // 0. Pure-Rust 7z decompression (requires zero external tools like 7-Zip/Bandizip)
+    if sevenz_rust::decompress_file(archive_path, dest_dir).is_ok() {
+        return Ok(());
+    }
+
     let mut attempted: Vec<String> = Vec::new();
     let mut last_err = String::new();
 

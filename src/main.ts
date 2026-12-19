@@ -292,7 +292,7 @@ function renderStatus(status: AppStatus): void {
   oAsi.classList.toggle('btn-active-on', status.optiscaler.load_asi_plugins);
   $('ctrl-opti-sub').textContent = status.optiscaler.installed
     ? `${status.optiscaler.enabled ? '활성화됨' : '비활성화됨 (d3d12.dll 중지)'} · 오버레이 ${status.optiscaler.overlay_menu ? '켬' : '끔'} · ASI ${status.optiscaler.load_asi_plugins ? '켬' : '끔'}`
-    : '미설치 · 저장소에서 ZIP/7z를 내려받아 직접 설치해 주세요.';
+    : '미설치 · 오른쪽 온라인 설치 버튼으로 바로 설치할 수 있어요.';
   ($('btn-cfg-opti') as HTMLButtonElement).disabled = !status.optiscaler.ini_exists;
   ($('btn-rm-opti') as HTMLButtonElement).disabled = !status.optiscaler.installed;
 
@@ -306,6 +306,17 @@ function renderStatus(status: AppStatus): void {
     : '미설치 · 오른쪽 업데이트 버튼으로 바로 설치할 수 있어요.';
   ($('btn-open-plugins') as HTMLButtonElement).disabled = !status.vodka_exe_exists;
   ($('btn-rm-mfg') as HTMLButtonElement).disabled = !status.mfg.installed;
+
+  const syncOnlineBtn = (id: string, installed: boolean) => {
+    const el = document.getElementById(id) as HTMLButtonElement | null;
+    if (!el) return;
+    el.textContent = installed ? '업데이트' : '온라인 설치';
+    el.classList.toggle('btn-primary', !installed);
+    el.classList.toggle('btn-soft', installed);
+  };
+  syncOnlineBtn('btn-upd-menyoo', status.menyoo.installed);
+  syncOnlineBtn('btn-upd-opti', status.optiscaler.installed);
+  syncOnlineBtn('btn-upd-mfg', status.mfg.installed);
 
   const installAllBtn = document.getElementById('btn-install-all') as HTMLButtonElement | null;
   if (installAllBtn) {
@@ -1324,6 +1335,28 @@ function init(): void {
     const g = await invoke<string>('get_game_dir');
     if (g) void handleOpenFolder(g);
     else showToast('먼저 게임 원본 파일 폴더를 지정해 주세요.');
+  });
+  document.getElementById('btn-install-vodka-online')?.addEventListener('click', async () => {
+    const destDir = await open({ directory: true, multiple: false, title: 'VODKA를 온라인 설치할 폴더 선택' });
+    if (typeof destDir !== 'string') return;
+    const btn = document.getElementById('btn-install-vodka-online') as HTMLButtonElement | null;
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = '다운로드·설치 중...';
+    }
+    try {
+      const st = await invoke<AppStatus>('install_vodka_online', { destDir });
+      renderStatus(st);
+      await refreshDetectedMods();
+      showToast('VODKA 최신판을 온라인으로 설치하고 경로를 자동 연결했어요!');
+    } catch (err) {
+      showToast(`VODKA 온라인 설치 실패: ${String(err)}`);
+    } finally {
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = 'VODKA 최신판 온라인 설치';
+      }
+    }
   });
   $('btn-install-vodka').addEventListener('click', async () => {
     const destDir = await open({ directory: true, multiple: false, title: 'VODKA를 설치할 폴더 선택' });

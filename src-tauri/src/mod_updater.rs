@@ -1328,7 +1328,7 @@ pub fn apply_embedded_korean_pack(vodka_dir: &Path, mod_id: &str) -> Result<Stri
     }
 }
 
-fn strip_zone_identifiers(root: &Path) {
+pub(crate) fn strip_zone_identifiers(root: &Path) {
     #[cfg(windows)]
     {
         let mut stack = vec![root.to_path_buf()];
@@ -1416,7 +1416,7 @@ fn install_lucia_from_zip(
     ))
 }
 
-fn is_game_or_vodka_running() -> bool {
+pub(crate) fn is_game_or_vodka_running() -> bool {
     if !crate::vodka_direct::find_vodka_pids().is_empty() {
         return true;
     }

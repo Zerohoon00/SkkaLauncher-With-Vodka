@@ -12,6 +12,7 @@ release-out/
 *.pdb
 *.msi
 *.zip
+!src-tauri/assets/*.zip
 *.log
 
 # OS / Editor

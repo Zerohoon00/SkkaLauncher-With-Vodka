@@ -388,6 +388,21 @@ pub fn save_truekeys_raw(
     Ok(format!("게임 폴더 truekeys.ini 설정을 저장했습니다: {}", ini_path.display()))
 }
 
+fn ensure_truekeys_binaries(
+    vodka_dir: &Path,
+    game_dir: Option<&Path>,
+    data_dir: Option<&Path>,
+) -> Result<bool> {
+    let has_bin = vodka_dir.join("truekeys.exe").is_file()
+        && (vodka_dir.join("truekeys.dll").is_file()
+            || vodka_dir.join("truekeys.dll.disabled").is_file());
+    if has_bin {
+        return Ok(false);
+    }
+    crate::mod_updater::install_builtin_mod_online(vodka_dir, game_dir, data_dir, "truekeys")?;
+    Ok(true)
+}
+
 fn apply_truekeys_preset_inner(
     vodka_dir: &Path,
     game_dir: Option<&Path>,
@@ -396,15 +411,27 @@ fn apply_truekeys_preset_inner(
     preset_raw: &str,
 ) -> Result<String> {
     let gd = require_game_dir_for_truekeys(vodka_dir, game_dir)?;
+    let has_amd = gd.join("amd_fidelityfx_loader_xbox.dll").is_file()
+        || gd.join("amd_fidelityfx_loader_xbox_original.dll").is_file();
+
+    let downloaded = if has_amd {
+        ensure_truekeys_binaries(vodka_dir, Some(&gd), data_dir)?
+    } else {
+        false
+    };
+
     let content = ensure_truekeys_vodka_on(preset_raw);
     save_truekeys_to_targets(vodka_dir, &gd, &content)?;
 
     let has_bin = vodka_dir.join("truekeys.exe").is_file()
         && (vodka_dir.join("truekeys.dll").is_file()
             || vodka_dir.join("truekeys.dll.disabled").is_file());
-    let has_amd = gd.join("amd_fidelityfx_loader_xbox.dll").is_file()
-        || gd.join("amd_fidelityfx_loader_xbox_original.dll").is_file();
 
+    let dl_note = if downloaded {
+        " · 최신 TrueKeys 자동 다운로드 완료"
+    } else {
+        ""
+    };
     let hook_note = if has_bin && has_amd && !is_truekeys_hooked_in_game_dir(&gd) {
         let msg = run_truekeys_cli_install(vodka_dir, &gd, data_dir)?;
         format!(" · {msg}")
@@ -418,7 +445,7 @@ fn apply_truekeys_preset_inner(
     };
 
     Ok(format!(
-        "{label} 프리셋을 게임 폴더 truekeys.ini에 적용했습니다 (vodka = on).{hook_note}"
+        "{label} 프리셋을 게임 폴더 truekeys.ini에 적용했습니다 (vodka = on).{dl_note}{hook_note}"
     ))
 }
 
@@ -554,6 +581,23 @@ pub fn toggle_truekeys(
 ) -> Result<String> {
     let gd = require_game_dir_for_truekeys(vodka_dir, game_dir)?;
     if enable {
+        let amd_ok = gd.join("amd_fidelityfx_loader_xbox.dll").is_file()
+            || gd.join("amd_fidelityfx_loader_xbox_original.dll").is_file();
+        if !amd_ok {
+            bail!(
+                "선택한 게임 폴더({})에 amd_fidelityfx_loader_xbox.dll이 없습니다. VODKA 폴더가 아닌 game_scarlett_master.exe가 있는 게임 원본 폴더를 지정해 주세요.",
+                gd.display()
+            );
+        }
+        let downloaded = ensure_truekeys_binaries(vodka_dir, Some(&gd), data_dir)?;
+        if is_truekeys_hooked_in_game_dir(&gd) {
+            let sync = sync_vodka_bindings_for_truekeys(vodka_dir, Some(&gd), data_dir, true)?;
+            return Ok(if downloaded {
+                format!("TrueKeys 자동 다운로드 및 게임 폴더 설치 완료 · {sync}")
+            } else {
+                format!("TrueKeys가 이미 게임 폴더에 적용되어 있습니다 · {sync}")
+            });
+        }
         run_truekeys_cli_install(vodka_dir, &gd, data_dir)
     } else {
         run_truekeys_cli_uninstall(vodka_dir, &gd, data_dir)

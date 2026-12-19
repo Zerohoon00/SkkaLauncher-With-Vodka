@@ -3,6 +3,7 @@
 mod addon_installer;
 mod extras;
 mod kbm;
+mod lucia;
 mod mfg_config;
 mod mod_keybinds;
 mod mod_registry;
@@ -1695,6 +1696,51 @@ fn install_vodka_from_zip(dest_dir: String, zip_path: String) -> Result<AppStatu
 }
 
 #[tauri::command]
+async fn install_vodka_online(dest_dir: String) -> Result<AppStatus, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let dst = PathBuf::from(dest_dir.trim());
+        fs::create_dir_all(&dst).map_err(|e| format!("설치 폴더 생성 실패: {e}"))?;
+        let info = vodka_updater::check_vodka_update(&dst, None);
+        let Some(url) = info.download_url else {
+            return Err(info
+                .error
+                .unwrap_or_else(|| "GitHub에서 VODKA 최신 배포 파일을 찾지 못했어요.".into()));
+        };
+        vodka_updater::install_vodka_update(&dst, &url).map_err(|e| e.to_string())?;
+        if !dst.join("vodka.exe").is_file() {
+            return Err("다운로드 적용 후에도 vodka.exe를 찾지 못했어요.".into());
+        }
+        save_own_config(&LauncherConfig {
+            vodka_dir: Some(dst.to_string_lossy().to_string()),
+        })
+        .map_err(|e| format!("설정 저장 실패: {e}"))?;
+        let larp_exe = dst.join("vodka.exe");
+        if let Ok(skuza_cfg) = extras::skuza_config_path() {
+            let mut val: serde_json::Value = fs::read_to_string(&skuza_cfg)
+                .ok()
+                .and_then(|s| serde_json::from_str(s.trim_start_matches('\u{feff}')).ok())
+                .unwrap_or_else(|| serde_json::json!({}));
+            if let Some(root) = val.as_object_mut() {
+                let paths = root.entry("paths").or_insert_with(|| serde_json::json!({}));
+                if let Some(po) = paths.as_object_mut() {
+                    po.entry("larpExe")
+                        .or_insert_with(|| serde_json::Value::String(larp_exe.to_string_lossy().to_string()));
+                }
+                if let Some(p) = skuza_cfg.parent() {
+                    let _ = fs::create_dir_all(p);
+                }
+                if let Ok(body) = serde_json::to_string_pretty(&val) {
+                    let _ = fs::write(&skuza_cfg, body);
+                }
+            }
+        }
+        build_status(Some(dst.to_string_lossy().to_string())).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
 fn get_ko_source_url() -> String {
     if let Ok(app) = appdata_dir() {
         let p = app.join("SkkaLauncher With Vodka").join("ko-source.txt");
@@ -2836,6 +2882,52 @@ fn launch_lucia_installer(vodka_dir: String) -> Result<String, String> {
     mod_updater::launch_lucia_installer(Path::new(vodka_dir.trim())).map_err(|e| e.to_string())
 }
 
+#[tauri::command]
+fn get_lucia_status(vodka_dir: String, game_dir: Option<String>) -> lucia::LuciaStatus {
+    let gd = game_dir.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(Path::new);
+    lucia::get_lucia_status(Path::new(vodka_dir.trim()), gd)
+}
+
+#[tauri::command]
+fn get_lucia_preview(
+    vodka_dir: String,
+    style: String,
+    texture: String,
+) -> Result<lucia::LuciaPreviewImages, String> {
+    lucia::get_lucia_preview(Path::new(vodka_dir.trim()), &style, &texture)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn install_lucia_combo(
+    vodka_dir: String,
+    game_dir: Option<String>,
+    data_dir: Option<String>,
+    style: String,
+    texture: String,
+) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let gd = game_dir.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(Path::new);
+        let dd = data_dir.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(Path::new);
+        lucia::install_lucia_combo(Path::new(vodka_dir.trim()), gd, dd, &style, &texture)
+            .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+fn restore_lucia_stock(vodka_dir: String, game_dir: Option<String>) -> Result<String, String> {
+    let gd = game_dir.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(Path::new);
+    lucia::restore_lucia_stock(Path::new(vodka_dir.trim()), gd).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn cleanup_unused_lucia_combos(vodka_dir: String, game_dir: Option<String>) -> Result<String, String> {
+    let gd = game_dir.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(Path::new);
+    lucia::cleanup_unused_lucia_combos(Path::new(vodka_dir.trim()), gd).map_err(|e| e.to_string())
+}
+
 // --- Phase 4: Vice-Kor-Sub 3.3.0 Native Korean Subtitles ---
 #[tauri::command]
 fn get_vice_kor_sub_status(vodka_dir: String) -> vice_kor_sub::ViceKorSubStatus {
@@ -2924,27 +3016,35 @@ fn save_truekeys_raw(
 }
 
 #[tauri::command]
-fn apply_truekeys_default_preset(
+async fn apply_truekeys_default_preset(
     vodka_dir: String,
     game_dir: Option<String>,
     data_dir: Option<String>,
 ) -> Result<String, String> {
-    let gd = game_dir.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(Path::new);
-    let dd = data_dir.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(Path::new);
-    mod_keybinds::apply_truekeys_default_preset(Path::new(vodka_dir.trim()), gd, dd)
-        .map_err(|e| e.to_string())
+    tauri::async_runtime::spawn_blocking(move || {
+        let gd = game_dir.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(Path::new);
+        let dd = data_dir.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(Path::new);
+        mod_keybinds::apply_truekeys_default_preset(Path::new(vodka_dir.trim()), gd, dd)
+            .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-fn apply_truekeys_gall_preset(
+async fn apply_truekeys_gall_preset(
     vodka_dir: String,
     game_dir: Option<String>,
     data_dir: Option<String>,
 ) -> Result<String, String> {
-    let gd = game_dir.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(Path::new);
-    let dd = data_dir.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(Path::new);
-    mod_keybinds::apply_truekeys_gall_preset(Path::new(vodka_dir.trim()), gd, dd)
-        .map_err(|e| e.to_string())
+    tauri::async_runtime::spawn_blocking(move || {
+        let gd = game_dir.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(Path::new);
+        let dd = data_dir.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(Path::new);
+        mod_keybinds::apply_truekeys_gall_preset(Path::new(vodka_dir.trim()), gd, dd)
+            .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -2984,16 +3084,20 @@ fn import_truekeys_ini(
 }
 
 #[tauri::command]
-fn toggle_truekeys(
+async fn toggle_truekeys(
     vodka_dir: String,
     game_dir: Option<String>,
     data_dir: Option<String>,
     enable: bool,
 ) -> Result<String, String> {
-    let gd = game_dir.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(Path::new);
-    let dd = data_dir.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(Path::new);
-    mod_keybinds::toggle_truekeys(Path::new(vodka_dir.trim()), gd, dd, enable)
-        .map_err(|e| e.to_string())
+    tauri::async_runtime::spawn_blocking(move || {
+        let gd = game_dir.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(Path::new);
+        let dd = data_dir.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(Path::new);
+        mod_keybinds::toggle_truekeys(Path::new(vodka_dir.trim()), gd, dd, enable)
+            .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -3108,6 +3212,7 @@ fn main() {
             scan_existing_mods,
             toggle_detected_mod,
             install_vodka_from_zip,
+            install_vodka_online,
             get_ko_source_url,
             update_menyoo_korean_only,
             get_vodka_graphics,
@@ -3207,6 +3312,11 @@ fn main() {
             install_mod_korean_pack,
             apply_embedded_korean_pack,
             launch_lucia_installer,
+            get_lucia_status,
+            get_lucia_preview,
+            install_lucia_combo,
+            restore_lucia_stock,
+            cleanup_unused_lucia_combos,
             get_vice_kor_sub_status,
             ensure_vise_online,
             install_vice_kor_sub_zip,

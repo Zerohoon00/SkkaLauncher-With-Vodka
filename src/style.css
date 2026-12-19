@@ -3792,3 +3792,97 @@ details.exp-cat.hidden {
     transform: none !important;
   }
 }
+
+/* --- Built-in Lucia 회춘모드 Studio --- */
+.lucia-studio-grid {
+  display: grid;
+  grid-template-columns: minmax(260px, 1.15fr) minmax(260px, 1fr);
+  gap: 16px;
+  margin-top: 14px;
+  align-items: start;
+}
+
+@media (max-width: 820px) {
+  .lucia-studio-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.lucia-preview-pair {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.lucia-preview-frame {
+  margin: 0;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--surface-muted, var(--input-bg));
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.lucia-preview-img {
+  width: 100%;
+  aspect-ratio: 3 / 4;
+  object-fit: cover;
+  display: block;
+  background: rgba(15, 23, 42, 0.08);
+}
+
+.lucia-preview-frame figcaption {
+  padding: 6px 10px;
+  font-size: 12px;
+  color: var(--text-muted);
+  text-align: center;
+}
+
+.lucia-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.lucia-choice-label {
+  display: block;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-muted);
+  margin-bottom: 6px;
+}
+
+.lucia-choice-group {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+}
+
+.lucia-choice-btn {
+  padding: 8px 10px;
+  border-radius: 9px;
+  border: 1px solid var(--border);
+  background: var(--input-bg);
+  color: var(--text-strong);
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease, color 0.15s ease;
+}
+
+.lucia-choice-btn:hover {
+  border-color: var(--primary);
+}
+
+.lucia-choice-btn.active {
+  border-color: var(--primary);
+  background: var(--primary);
+  color: #ffffff;
+}
+
+.lucia-action-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}

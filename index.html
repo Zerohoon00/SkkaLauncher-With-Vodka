@@ -651,6 +651,7 @@
             <div class="subtab-bar" data-subtab-group="mods" role="tablist" aria-label="모드 및 런타임 분류">
               <button type="button" class="subtab-btn active" data-subtab="core" role="tab" aria-selected="true">편하게 모드 설치</button>
               <button type="button" class="subtab-btn" data-subtab="kor-sub" role="tab" aria-selected="false">한국어 자막</button>
+              <button type="button" class="subtab-btn" data-subtab="lucia" role="tab" aria-selected="false">회춘모드 (Lucia)</button>
               <button type="button" class="subtab-btn" data-subtab="manage" role="tab" aria-selected="false">모드 관리</button>
               <button type="button" class="subtab-btn" data-subtab="runtimes" role="tab" aria-selected="false">런타임 DLL</button>
             </div>
@@ -715,12 +716,13 @@
                         <span id="ver-opti" class="mod-tile-ver num"></span>
                         <span id="upd-badge-opti" class="state-badge state-badge-warn" style="display:none;"></span>
                       </div>
-                      <div class="mod-tile-role">업스케일러 · 프레임 생성 브릿지 (저장소에서 ZIP·7z 받아 직접 설치)</div>
+                      <div class="mod-tile-role">업스케일러 · 프레임 생성 브릿지 (내장 7z 해제로 원클릭 자동 설치)</div>
                       <div id="ctrl-opti-sub" class="mod-tile-meta">상태 확인 중...</div>
                     </div>
                     <div class="mod-tile-actions">
                       <button type="button" id="btn-toggle-opti" class="btn btn-sm">끄기</button>
-                      <button type="button" id="btn-opti-install-zip" class="btn btn-primary btn-sm">ZIP·7z 설치</button>
+                      <button type="button" id="btn-upd-opti" class="btn btn-primary btn-sm" data-slvk-core-upd="optiscaler">온라인 설치</button>
+                      <button type="button" id="btn-opti-install-zip" class="btn btn-soft btn-sm">ZIP·7z 직접 설치</button>
                       <button type="button" id="btn-opti-repo" class="btn btn-ghost btn-sm">저장소</button>
                       <button type="button" id="btn-opti-overlay" class="btn btn-soft btn-sm">오버레이</button>
                       <button type="button" id="btn-opti-asi" class="btn btn-soft btn-sm">ASI 로드</button>
@@ -818,7 +820,90 @@
               </article>
             </div>
 
-            <!-- 서브패널 3: 모드 관리 (GitHub + VISE + 네이티브 + 기존 자동감지) -->
+            <!-- 서브패널 3: Lucia 회춘모드 내장 스튜디오 (외부 설치기 불필요) -->
+            <div class="subpanel" data-subtab-group="mods" data-subtab="lucia" hidden>
+              <article id="lucia-studio-card" class="card slvk-mods-hub">
+                <div class="slvk-hub-header">
+                  <div>
+                    <h2 class="slvk-hub-title">Lucia 회춘모드 (v0.9 R30.8 런처 내장)</h2>
+                    <p class="slvk-hub-desc">별도 설치 프로그램 없이 미리보기를 비교하고 원하는 얼굴형·피부 조합을 원클릭으로 설치·적용·원본 복구해요.</p>
+                  </div>
+                  <div class="slvk-hub-actions">
+                    <button type="button" id="btn-lucia-refresh" class="btn btn-ghost btn-sm">새로고침</button>
+                    <button type="button" id="btn-lucia-open-external" class="btn btn-ghost btn-sm">외부 설치기</button>
+                    <button type="button" id="btn-lucia-replace-zip" class="btn btn-soft btn-sm">ZIP·7z 교체</button>
+                  </div>
+                </div>
+
+                <div id="lucia-state-tile" class="mod-tile" data-state="uninstalled">
+                  <div class="mod-tile-main">
+                    <div class="mod-tile-head">
+                      <span class="mod-tile-name">회춘모드 적용 상태</span>
+                      <span id="lucia-pill" class="state-badge state-badge-muted">확인 중</span>
+                    </div>
+                    <div id="lucia-status-text" class="mod-tile-meta">상태 확인 중...</div>
+                    <div id="lucia-orig-path" class="mod-tile-meta" style="font-size:11.5px; opacity:0.85;"></div>
+                  </div>
+                  <div class="mod-tile-actions">
+                    <button type="button" id="btn-lucia-pick-game" class="btn btn-primary btn-sm" style="display:none;">게임 폴더 지정</button>
+                  </div>
+                </div>
+
+                <div class="lucia-studio-grid">
+                  <div class="lucia-preview-pair">
+                    <figure class="lucia-preview-frame">
+                      <img id="lucia-preview-front" class="lucia-preview-img" alt="정면 미리보기" />
+                      <figcaption>정면 미리보기</figcaption>
+                    </figure>
+                    <figure class="lucia-preview-frame">
+                      <img id="lucia-preview-side" class="lucia-preview-img" alt="측면 미리보기" />
+                      <figcaption>측면 미리보기</figcaption>
+                    </figure>
+                  </div>
+
+                  <div class="lucia-controls">
+                    <div>
+                      <span class="lucia-choice-label">얼굴형 변경 강도</span>
+                      <div class="lucia-choice-group">
+                        <button type="button" class="lucia-choice-btn" data-lucia-style="100">100%</button>
+                        <button type="button" class="lucia-choice-btn active" data-lucia-style="75">75%</button>
+                        <button type="button" class="lucia-choice-btn" data-lucia-style="50">50%</button>
+                      </div>
+                    </div>
+
+                    <div>
+                      <span class="lucia-choice-label">피부 텍스처</span>
+                      <div class="lucia-choice-group">
+                        <button type="button" class="lucia-choice-btn" data-lucia-tex="Full">전체 보정</button>
+                        <button type="button" class="lucia-choice-btn active" data-lucia-tex="Lip">입술 조금 수정</button>
+                        <button type="button" class="lucia-choice-btn" data-lucia-tex="Stock">전체 원본</button>
+                      </div>
+                    </div>
+
+                    <p id="lucia-combo-desc" class="subtext" style="margin:0;">선택 조합을 확인하는 중...</p>
+                    <p class="subtext" style="margin:0; font-size:12px;">※ 설치 시 Windows 관리자 권한(UAC) 창이 한 번 표시되며, 게임과 VODKA가 종료된 상태여야 합니다. NTFS 여유 공간이 조합당 약 8GB 필요합니다.</p>
+
+                    <div class="lucia-action-row">
+                      <button type="button" id="btn-lucia-apply" class="btn btn-primary btn-sm">선택 조합 바로 설치 및 적용</button>
+                      <button type="button" id="btn-lucia-stock" class="btn btn-soft btn-sm">원본 얼굴로 복구</button>
+                      <button type="button" id="btn-lucia-cleanup" class="btn btn-danger-soft btn-sm">미사용 조합 정리</button>
+                    </div>
+
+                    <div style="padding-top:6px; border-top:1px solid var(--border);">
+                      <span class="lucia-choice-label" style="margin-bottom:4px;">설치된 조합</span>
+                      <div id="lucia-combos-list"></div>
+                    </div>
+                  </div>
+                </div>
+
+                <details id="lucia-log-wrap" style="margin-top:12px; display:none;">
+                  <summary class="subtext" style="cursor:pointer;">최근 설치 로그 (R30.log)</summary>
+                  <pre id="lucia-log-box" style="margin-top:6px; padding:10px; border-radius:8px; background:rgba(15,23,42,0.08); font-size:11.5px; overflow-x:auto; white-space:pre-wrap;"></pre>
+                </details>
+              </article>
+            </div>
+
+            <!-- 서브패널 4: 모드 관리 (GitHub + VISE + 네이티브 + 기존 자동감지) -->
             <div class="subpanel" data-subtab-group="mods" data-subtab="manage" hidden>
               <article class="card mod-add-card">
                 <div class="cta-header">
@@ -1052,6 +1137,7 @@
                       <div id="tk-status-text" class="mod-tile-meta">상태를 확인하는 중...</div>
                     </div>
                     <div class="mod-tile-actions">
+                      <button type="button" id="btn-tk-pick-game" class="btn btn-primary btn-sm" style="display:none;">게임 폴더 지정</button>
                       <button type="button" id="btn-tk-toggle" class="btn btn-sm btn-soft">켜기/끄기</button>
                     </div>
                   </div>
@@ -1223,7 +1309,8 @@
                 <p id="vodka-path-text" class="path-value">설치 경로를 선택해 주세요</p>
               </div>
               <div class="inline-actions">
-                <button type="button" id="btn-install-vodka" class="btn btn-soft btn-sm">VODKA 설치</button>
+                <button type="button" id="btn-install-vodka-online" class="btn btn-primary btn-sm">VODKA 최신판 온라인 설치</button>
+                <button type="button" id="btn-install-vodka" class="btn btn-soft btn-sm">ZIP으로 설치</button>
                 <button type="button" id="btn-pick-vodka" class="btn btn-soft btn-sm">폴더 변경</button>
                 <button type="button" id="btn-open-vodka" class="btn btn-ghost btn-sm">열기</button>
               </div>

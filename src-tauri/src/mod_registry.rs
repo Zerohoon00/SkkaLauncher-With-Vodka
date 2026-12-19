@@ -238,6 +238,50 @@ pub fn resolve_game_dir(vodka_dir: &Path, explicit_game_dir: Option<&Path>) -> O
     None
 }
 
+/// Atomically update `paths.gameDir` in `%APPDATA%\app.skuza.vodka\launcher-config.json`
+/// (and `vodka_dir/launcher-config.json` if it already exists).
+pub fn update_launcher_game_dir(vodka_dir: &Path, new_game_dir: &Path) -> Result<()> {
+    let write_cfg = |cfg_path: &Path| -> Result<()> {
+        let mut val: serde_json::Value = if cfg_path.is_file() {
+            let raw = fs::read_to_string(cfg_path).unwrap_or_default();
+            serde_json::from_str(raw.trim_start_matches('\u{feff}'))
+                .unwrap_or_else(|_| serde_json::json!({}))
+        } else {
+            serde_json::json!({})
+        };
+        if !val.is_object() {
+            val = serde_json::json!({});
+        }
+        let root = val.as_object_mut().unwrap();
+        let paths = root
+            .entry("paths")
+            .or_insert_with(|| serde_json::json!({}));
+        if !paths.is_object() {
+            *paths = serde_json::json!({});
+        }
+        paths.as_object_mut().unwrap().insert(
+            "gameDir".to_string(),
+            serde_json::Value::String(new_game_dir.to_string_lossy().to_string()),
+        );
+        if let Some(parent) = cfg_path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        let pretty = serde_json::to_string_pretty(&val)?;
+        fs::write(cfg_path, pretty)
+            .with_context(|| format!("launcher-config.json 저장 실패: {}", cfg_path.display()))?;
+        Ok(())
+    };
+
+    if let Ok(skuza_cfg) = crate::extras::skuza_config_path() {
+        write_cfg(&skuza_cfg)?;
+    }
+    let local_cfg = vodka_dir.join("launcher-config.json");
+    if local_cfg.is_file() {
+        let _ = write_cfg(&local_cfg);
+    }
+    Ok(())
+}
+
 /// TrueKeys actually loads from `game_dir` via FidelityFX loader proxy DLL + icon SWF.
 pub fn is_truekeys_hooked_in_game_dir(game_dir: &Path) -> bool {
     game_dir.join("amd_fidelityfx_loader_xbox_original.dll").is_file()
@@ -638,18 +682,30 @@ pub fn list_builtin_mods_status(vodka_dir: &Path, game_dir: Option<&Path>) -> Ve
         warning: evail_warn,
     });
 
-    // 8. Lucia 회춘모드
-    let lucia_dir = vodka_dir.join("tools").join("Lucia");
-    let lucia_exe = find_lucia_exe(&lucia_dir);
+    // 8. Lucia 회춘모드 (내장 R30.8 + 인런처 원클릭 엔진)
+    let active_lucia_combo = resolved_game_dir
+        .as_deref()
+        .filter(|gd| gd.join("R30-verified.txt").is_file())
+        .and_then(|gd| gd.file_name().and_then(|n| n.to_str()).map(str::to_string));
+    let lucia_detail = if let Some(ref combo) = active_lucia_combo {
+        format!("적용 중: {combo} · '회춘모드 설정 · 설치'에서 조합 변경 또는 원본 복구 가능")
+    } else {
+        "런처 내장 완료 (외부 설치기 불필요) · '회춘모드 설정 · 설치'에서 미리보기 확인 후 원클릭 설치 가능".into()
+    };
     list.push(BuiltinModStatus {
         id: "lucia".into(),
-        name: "Lucia 회춘모드 (전용 설치기)".into(),
+        name: "Lucia 회춘모드 (런처 내장)".into(),
         category: "외형".into(),
-        installed: lucia_exe.is_some(),
-        enabled: lucia_exe.is_some(),
-        version: reg.mods.get("lucia").map(|r| r.version.clone()),
+        installed: true,
+        enabled: active_lucia_combo.is_some(),
+        version: Some(
+            reg.mods
+                .get("lucia")
+                .map(|r| r.version.clone())
+                .unwrap_or_else(|| "v0.9 R30.8".into()),
+        ),
         repo: None,
-        detail: "NTFS 심볼릭 링크 기반 (8GB 여유 공간·관리자 권한 필요)".into(),
+        detail: lucia_detail,
         warning: None,
     });
 
