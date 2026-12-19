@@ -3363,6 +3363,7 @@ details.exp-cat.hidden {
 
 .mod-tile {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
   align-items: center;
   gap: 14px;
@@ -3407,8 +3408,8 @@ details.exp-cat.hidden {
 }
 
 .mod-tile-main {
-  min-width: 0;
-  flex: 1;
+  min-width: 220px;
+  flex: 1 1 240px;
 }
 
 .mod-tile-head {
@@ -3437,12 +3438,14 @@ details.exp-cat.hidden {
   font-weight: 500;
   color: var(--text-strong);
   opacity: 0.9;
+  word-break: keep-all;
 }
 
 .mod-tile-meta {
   margin-top: 2px;
   font-size: 12.5px;
   color: var(--text-muted);
+  word-break: keep-all;
 }
 
 .mod-tile-warn {
@@ -3458,7 +3461,8 @@ details.exp-cat.hidden {
   justify-content: flex-end;
   gap: 6px;
   flex-wrap: wrap;
-  flex-shrink: 0;
+  flex: 0 1 auto;
+  max-width: 100%;
 }
 
 /* Semantic Status Badges */
