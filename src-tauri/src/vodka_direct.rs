@@ -577,10 +577,10 @@ fn detect_nvidia_arch() -> Option<&'static str> {
         };
         let factory = unsafe { CreateDXGIFactory1::<IDXGIFactory1>() }.ok()?;
         for idx in 0.. {
-            let Ok(adapter) = unsafe { factory.EnumAdapters1(idx) } else {
+            let Ok(adapter) = (unsafe { factory.EnumAdapters1(idx) }) else {
                 break;
             };
-            let Ok(desc) = unsafe { adapter.GetDesc1() } else {
+            let Ok(desc) = (unsafe { adapter.GetDesc1() }) else {
                 continue;
             };
             if desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32 != 0 {
