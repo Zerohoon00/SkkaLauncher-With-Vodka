@@ -5,6 +5,7 @@ import { localizeChoice } from "./gfx_labels";
 import { SLIDER_SPECS, createSliderControl, formatSliderIniValue } from "./gfx_sliders";
 import { EXP_CATEGORIES } from "./gfx_categories";
 import { setupProfilesBar } from "./profiles_ui";
+import { GPU_PRESETS, setupVramFit, type GpuPresetDef, type VramStatusSummary } from "./vram_fit";
 
 export interface IniOption {
   section: string;
@@ -23,6 +24,8 @@ export interface GraphicsPreset {
 export interface GraphicsController {
   reload: () => Promise<void>;
   focusSetting: (subtab: string, targetIdOrKey: string) => void;
+  applyPresetById: (presetId: string) => Promise<void>;
+  getVramSummary: () => VramStatusSummary;
 }
 
 type FormControl = HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement;
@@ -97,7 +100,11 @@ function makeSegToggle(
 export function setupGraphics(
   showToast: (msg: string) => void,
   askConfirm?: (title: string, body: string, okText?: string) => Promise<boolean>,
-  getDataDir?: () => string | null
+  getDataDir?: () => string | null,
+  extras?: {
+    onVramSummary?: (s: VramStatusSummary) => void;
+    showToastWithAction?: (msg: string, actionLabel: string, onAction: () => void) => void;
+  }
 ): GraphicsController {
   let cachedLaunch: Record<string, unknown> = {};
   let cachedIniValues: Record<string, string> = {};
@@ -125,6 +132,7 @@ export function setupGraphics(
 
   let filterModifiedOnly = false;
   let detectedGpuName = "";
+  let vramFit: ReturnType<typeof setupVramFit> | null = null;
   const jumpTimers = new WeakMap<HTMLElement, number>();
 
   const EXP_UNLOCK_KEY = "slvk-exp-unlocked";
@@ -378,7 +386,46 @@ export function setupGraphics(
     if (running) setSaveStatus("locked");
   };
 
+  const resetStaticControlsToDefault = (): void => {
+    const defaults: Record<string, string> = {
+      console: "series-x",
+      resolution: "default",
+      rt: "hardware",
+      dlssPreset: "default",
+      dlssInt8: "default",
+      prepareMode: "full",
+      dsInput: "auto",
+      dsTriggerStrength: "strong",
+      dsLightbar: "dynamic",
+    };
+    document.querySelectorAll<HTMLElement>('[id^="gfx-"]').forEach((el) => {
+      if (!isFormControl(el)) return;
+      if (el.id === "gfx-search" || el.id === "gfx-overlay-theme" || el.id.startsWith("gfx-profile-")) return;
+      const key = el.id.slice("gfx-".length);
+      if (!key || key.startsWith("ini-") || key.startsWith("exp-")) return;
+      const defVal = defaults[key] ?? "";
+      if (el instanceof HTMLInputElement) {
+        if (el.type === "checkbox") el.checked = false;
+        else el.value = defVal;
+      } else if (el instanceof HTMLSelectElement) {
+        if (defVal) setSelectValue(el, defVal);
+        else el.selectedIndex = 0;
+      } else {
+        el.value = defVal;
+      }
+    });
+  };
+
+  const syncHomeShaderMode = (mode?: unknown): void => {
+    const homeSel = document.getElementById("home-shader-mode") as HTMLSelectElement | null;
+    if (!homeSel) return;
+    const val = typeof mode === "string" && ["fast", "balanced", "full"].includes(mode) ? mode : "full";
+    homeSel.value = val;
+  };
+
   const applyLaunchToUi = (launch: Record<string, unknown>): void => {
+    // [C1] Reset static controls before overlaying profile/config values so Default never retains stale DOM state
+    resetStaticControlsToDefault();
     syncStaticSegs(launch);
     for (const [key, rawValue] of Object.entries(launch)) {
       const el = document.getElementById(`gfx-${key}`);
@@ -393,6 +440,7 @@ export function setupGraphics(
         el.value = effectiveVal == null ? "" : String(effectiveVal);
       }
     }
+    syncHomeShaderMode(launch.prepareMode);
   };
 
   const collectLaunchFromUi = (): Record<string, unknown> => {
@@ -476,6 +524,7 @@ export function setupGraphics(
       ]);
       cachedLaunch = launch;
       setSaveStatus("saved");
+      vramFit?.refresh({ launch: cachedLaunch, ini: cachedIniValues });
       window.dispatchEvent(
         new CustomEvent("slvk-settings-changed", { detail: { source: "graphics" } })
       );
@@ -542,7 +591,7 @@ export function setupGraphics(
 
   document.querySelectorAll<HTMLElement>('[id^="gfx-"]').forEach((el) => {
     if (!isFormControl(el)) return;
-    if (el.id === "gfx-search" || el.id === "gfx-overlay-theme") return;
+    if (el.id === "gfx-search" || el.id === "gfx-overlay-theme" || el.id.startsWith("gfx-profile-")) return;
     const key = el.id.slice("gfx-".length);
     if (!key || key.startsWith("ini-") || key.startsWith("exp-")) return;
 
@@ -552,8 +601,13 @@ export function setupGraphics(
       if (el.id === "gfx-resolution" && el instanceof HTMLSelectElement) {
         syncResolutionFromLaunchUi(el.value);
         scheduleAutoSave(120);
+        vramFit?.refresh({ launch: collectLaunchFromUi(), ini: cachedIniValues });
         return;
       }
+      if (el.id === "gfx-prepareMode" && el instanceof HTMLSelectElement) {
+        syncHomeShaderMode(el.value);
+      }
+      vramFit?.refresh({ launch: collectLaunchFromUi(), ini: cachedIniValues });
       scheduleAutoSave(isTextLike ? 350 : 120);
     });
   });
@@ -655,18 +709,26 @@ export function setupGraphics(
             cachedIniValues[key] = nextVal;
             syncMod(nextVal, isMod);
             handleIniChangeSideEffects(key, nextVal);
+            vramFit?.refresh({ launch: cachedLaunch, ini: cachedIniValues });
             scheduleAutoSave(300);
           },
           (msg) => showToast(msg)
         );
       } else if (looksBool) {
-        controlNode = makeSegToggle(isOnValue(curVal), "켜기", "끄기", (nextOn) => {
+        const seg = makeSegToggle(isOnValue(curVal), "켜기", "끄기", (nextOn) => {
           const nextVal = nextOn ? "on" : "off";
+          seg.dataset.isDefault = "false";
           cachedIniValues[key] = nextVal;
           syncMod(nextVal);
           handleIniChangeSideEffects(key, nextVal);
+          vramFit?.refresh({ launch: cachedLaunch, ini: cachedIniValues });
           scheduleAutoSave(120);
         });
+        if (!curVal.trim() || curVal.trim().toLowerCase() === "default") {
+          seg.dataset.isDefault = "true";
+          seg.title = "현재 게임 기본값(default)을 사용 중이에요";
+        }
+        controlNode = seg;
       } else if (choices.length > 0) {
         const select = document.createElement("select");
         select.dataset.iniKey = key;
@@ -683,6 +745,7 @@ export function setupGraphics(
           cachedIniValues[key] = select.value;
           syncMod(select.value);
           handleIniChangeSideEffects(key, select.value);
+          vramFit?.refresh({ launch: cachedLaunch, ini: cachedIniValues });
           scheduleAutoSave(120);
         });
         controlNode = select;
@@ -879,6 +942,7 @@ export function setupGraphics(
       updateModifiedChip();
       renderGpuHints();
       applySearchFilter();
+      vramFit?.refresh({ launch: cachedLaunch, ini: cachedIniValues });
     } finally {
       isHydrating = false;
     }
@@ -967,7 +1031,7 @@ export function setupGraphics(
   // 기본 메뉴 / 인게임 F10 변경 시 자동 동기화
   window.addEventListener("slvk-settings-changed", (ev: Event) => {
     const detail = (ev as CustomEvent<{ source?: string }>).detail;
-    if (detail?.source === "graphics") return;
+    if (detail?.source === "graphics" || detail?.source === "profiles") return;
     void loadAll();
   });
 
@@ -1030,11 +1094,62 @@ export function setupGraphics(
     },
   });
 
+  const applyGpuPreset = async (preset: GpuPresetDef): Promise<void> => {
+    const prevLaunch = { ...cachedLaunch };
+    const prevIni = { ...cachedIniValues };
+    try {
+      const nextLaunch = { ...cachedLaunch, ...preset.launch };
+      const nextIni: Record<string, string> = { ...cachedIniValues, ...preset.ini };
+      await Promise.all([
+        invoke<string>("save_vodka_graphics", { launch: nextLaunch }),
+        invoke<string>("save_settings_ini", { values: nextIni }),
+      ]);
+      await loadAll();
+      window.dispatchEvent(new CustomEvent("slvk-settings-changed", { detail: { source: "graphics" } }));
+      if (extras?.showToastWithAction) {
+        extras.showToastWithAction(`${preset.label} 프리셋을 적용했어요!`, "되돌리기", () => {
+          void (async () => {
+            try {
+              await Promise.all([
+                invoke<string>("save_vodka_graphics", { launch: prevLaunch }),
+                invoke<string>("save_settings_ini", { values: prevIni }),
+              ]);
+              await loadAll();
+              window.dispatchEvent(new CustomEvent("slvk-settings-changed", { detail: { source: "graphics" } }));
+              showToast("이전 그래픽 설정으로 되돌렸어요.");
+            } catch (e) {
+              showToast(`되돌리기 실패: ${formatError(e)}`);
+            }
+          })();
+        });
+      } else {
+        showToast(`${preset.label} 프리셋을 적용했어요!`);
+      }
+    } catch (err) {
+      showToast(`프리셋 적용 실패: ${formatError(err)}`);
+    }
+  };
+
+  vramFit = setupVramFit({
+    getSnapshot: () => ({ launch: cachedLaunch, ini: cachedIniValues }),
+    applyPreset: applyGpuPreset,
+    onSummaryChanged: extras?.onVramSummary,
+  });
+
+  const applyPresetById = async (presetId: string): Promise<void> => {
+    const preset = GPU_PRESETS.find((p) => p.id === presetId);
+    if (preset) await applyGpuPreset(preset);
+  };
+
   return {
     reload: async () => {
       await loadAll();
       await profilesBar.reload();
+      await vramFit?.reloadHardware();
     },
     focusSetting,
+    applyPresetById,
+    getVramSummary: () =>
+      vramFit?.getStatusSummary() ?? { state: "ok", label: "확인 중", detail: "VRAM 적합도 계산 중" },
   };
 }

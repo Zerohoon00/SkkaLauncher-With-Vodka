@@ -236,10 +236,10 @@ pub fn inspect_mod_zip(vodka_dir: &Path, zip_path: &Path) -> Result<ZipInspectRe
         if zip_fname_l.contains("whitehorse") || zip_fname_l.contains("lucia") || zip_fname.contains("회춘") {
             return Ok(ZipInspectResult {
                 detected_id: "lucia".into(),
-                detected_name: "루시아 외형모드 — Whitehorse (.7z)".into(),
+                detected_name: "루시아 외형모드 — WhiteHorse MOD STUDIO (.7z)".into(),
                 version_hint,
                 entry_count: 1,
-                summary: "tools/Whitehorse 폴더에 압축 해제 후 관리자 권한으로 전용 설치기 실행 연동".into(),
+                summary: "tools/WhitehorseStudio 폴더에 압축 해제 후 Studio 실행 연동".into(),
                 warning: Some("루시아 회춘모드(구버전)와 호환되지 않으므로 먼저 삭제하세요. 원본 백업·관리자 권한·NTFS 8GB 여유 공간이 필요합니다.".into()),
                 can_install: true,
             });
@@ -394,10 +394,10 @@ pub fn inspect_mod_zip(vodka_dir: &Path, zip_path: &Path) -> Result<ZipInspectRe
     {
         return Ok(ZipInspectResult {
             detected_id: "lucia".into(),
-            detected_name: "루시아 외형모드 — Whitehorse (전용 설치기)".into(),
+            detected_name: "루시아 외형모드 — WhiteHorse MOD STUDIO".into(),
             version_hint,
             entry_count: names.len(),
-            summary: "tools/Whitehorse 폴더에 압축 해제 후 전용 설치기 실행 연동".into(),
+            summary: "tools/WhitehorseStudio 폴더에 압축 해제 후 Studio 실행 연동".into(),
             warning: Some("루시아 회춘모드(구버전)와 호환되지 않으므로 먼저 삭제하세요. 원본 백업·관리자 권한·NTFS 8GB 여유 공간이 필요합니다.".into()),
             can_install: true,
         });
@@ -586,7 +586,10 @@ fn install_kerosene_from_zip(
         if entry.is_dir() {
             continue;
         }
-        let norm = entry.name().replace('\\', "/");
+        let Some(safe_rel) = entry.enclosed_name().map(|p| p.to_path_buf()) else {
+            continue;
+        };
+        let norm = safe_rel.to_string_lossy().replace('\\', "/");
         let lower = norm.to_ascii_lowercase();
 
         let dest = if lower.ends_with("bin/xinput1_4.dll") || lower == "xinput1_4.dll" {
@@ -725,6 +728,9 @@ fn install_evail_from_zip(
     version_hint: Option<&str>,
     force: bool,
 ) -> Result<String> {
+    if is_game_or_vodka_running() {
+        bail!("게임 또는 VODKA 실행 중에는 Evail을 설치할 수 없어요. 먼저 종료해 주세요.");
+    }
     let zip_fname = zip_path
         .file_name()
         .and_then(|n| n.to_str())
@@ -740,7 +746,8 @@ fn install_evail_from_zip(
         }
     }
 
-    let Some(gd) = game_dir else {
+    let resolved_gd = crate::mod_registry::resolve_game_dir(vodka_dir, game_dir);
+    let Some(gd) = resolved_gd.as_deref() else {
         bail!("Evail Speedometer는 evail.bin 생성을 위해 게임 폴더(game_scarlett_master.exe) 지정이 필요합니다.");
     };
     let game_exe = gd.join("game_scarlett_master.exe");
@@ -814,6 +821,9 @@ fn install_evail_from_zip(
 
 /// Restore original `vodka.exe` and remove `evail.bin`.
 pub fn remove_evail_speedometer(vodka_dir: &Path) -> Result<String> {
+    if is_game_or_vodka_running() {
+        bail!("게임 또는 VODKA 실행 중에는 Evail을 제거할 수 없어요. 먼저 종료해 주세요.");
+    }
     let vodka_exe = vodka_dir.join("vodka.exe");
     let vodka_orig = vodka_dir.join("vodka.exe.original");
     let evail_bin = vodka_dir.join("evail.bin");
@@ -849,14 +859,22 @@ fn install_menyoo_from_zip(
         if entry.is_dir() {
             continue;
         }
-        let norm = entry.name().replace('\\', "/");
+        let Some(safe_rel) = entry.enclosed_name().map(|p| p.to_path_buf()) else {
+            continue;
+        };
+        let norm = safe_rel.to_string_lossy().replace('\\', "/");
         let lower = norm.to_ascii_lowercase();
         let dest = if lower.ends_with("menyoo.asi") {
             mods_dir.join("Menyoo.asi")
-        } else if let Some((_, rel)) = norm
-            .split_once("menyooStuff/")
-            .or_else(|| norm.split_once("menyoostuff/"))
-        {
+        } else if lower.ends_with("/dxgi.dll") || lower == "dxgi.dll" {
+            let opti_owns_dxgi = vodka_dir.join("OptiScaler.ini").is_file() && vodka_dir.join("dxgi.dll").is_file() && !vodka_dir.join("d3d12.dll").is_file();
+            if opti_owns_dxgi {
+                vodka_dir.join("version.dll")
+            } else {
+                vodka_dir.join("dxgi.dll")
+            }
+        } else if let Some(idx) = lower.find("menyoostuff/") {
+            let rel = &norm[idx + "menyoostuff/".len()..];
             if rel.is_empty() {
                 continue;
             }
@@ -1176,15 +1194,13 @@ pub fn remove_builtin_mod(
         }
         "lucia" => {
             let _ = crate::lucia::restore_lucia_stock(vodka_dir, game_dir);
-            let wh_dir = vodka_dir.join("tools").join("Whitehorse");
-            if wh_dir.is_dir() {
-                fs::remove_dir_all(&wh_dir).context("Whitehorse 폴더 제거 실패")?;
+            for sub in ["WhitehorseStudio", "Whitehorse", "Lucia"] {
+                let d = vodka_dir.join("tools").join(sub);
+                if d.is_dir() {
+                    fs::remove_dir_all(&d).with_context(|| format!("{sub} 폴더 제거 실패"))?;
+                }
             }
-            let lucia_dir = vodka_dir.join("tools").join("Lucia");
-            if lucia_dir.is_dir() {
-                fs::remove_dir_all(&lucia_dir).context("Lucia 폴더 제거 실패")?;
-            }
-            "루시아 외형모드(Whitehorse) 설치기 폴더를 제거하고 원본 경로를 복구했습니다.".to_string()
+            "루시아 외형모드(WhiteHorse MOD STUDIO) 폴더를 제거하고 원본 경로를 복구했어요. (원본 게임 경로 기록은 보존됨)".to_string()
         }
         other => bail!("지원하지 않는 제거 대상 모드입니다: {other}"),
     };
@@ -1378,11 +1394,20 @@ fn install_lucia_from_zip(
     zip_path: &Path,
     version_hint: Option<&str>,
 ) -> Result<String> {
-    let target_dir = vodka_dir.join("tools").join("Whitehorse");
+    // Preserve orig_game_dir.txt across reinstalls
+    let old_orig = vodka_dir.join("tools").join("Whitehorse").join("orig_game_dir.txt");
+    let saved_orig = fs::read_to_string(&old_orig).ok();
+    let target_dir = crate::lucia::studio_dir(vodka_dir);
     if target_dir.is_dir() {
         let _ = fs::remove_dir_all(&target_dir);
     }
     fs::create_dir_all(&target_dir)?;
+    if let Some(orig) = saved_orig {
+        let new_orig = crate::lucia::orig_game_dir_file(vodka_dir);
+        if !new_orig.is_file() {
+            let _ = fs::write(&new_orig, orig.as_bytes());
+        }
+    }
 
     let lower_path = zip_path
         .file_name()
@@ -1418,21 +1443,21 @@ fn install_lucia_from_zip(
     strip_zone_identifiers(&target_dir);
 
     if find_lucia_exe(&target_dir).is_none() {
-        bail!("압축 해제 후 tools/Whitehorse 폴더에서 설치기(.exe)를 찾지 못했습니다. 압축 파일 구성을 확인해 주세요.");
+        bail!("압축 해제 후 tools/WhitehorseStudio 폴더에서 설치기(.exe)를 찾지 못했습니다. 압축 파일 구성을 확인해 주세요.");
     }
 
-    let ver = version_hint.unwrap_or("1.0.19");
+    let ver = version_hint.unwrap_or("1.1.0");
     let _ = record_mod_install(
         vodka_dir,
         "lucia",
-        "루시아 외형모드 (Whitehorse)",
+        "루시아 외형모드 (WhiteHorse MOD STUDIO)",
         ver,
         "zip",
         None,
-        vec!["tools/Whitehorse".into()],
+        vec!["tools/WhitehorseStudio".into()],
     );
     Ok(format!(
-        "루시아 외형모드 Whitehorse({ver}) 압축 해제 완료 ({count}개 항목, 차단 해제 완료) — 구버전 회춘모드가 있다면 먼저 삭제한 뒤 '새로 설치 및 적용' 또는 전용 설치기를 실행해 주세요."
+        "루시아 외형모드 WhiteHorse MOD STUDIO({ver}) 압축 해제 완료 ({count}개 항목, 차단 해제 완료) — 외형모드 탭에서 실행해 커스터마이징하세요."
     ))
 }
 
@@ -1442,20 +1467,22 @@ pub(crate) fn is_game_or_vodka_running() -> bool {
     }
     #[cfg(windows)]
     {
-        for proc_name in [
+        const WATCH_PROCS: [&str; 6] = [
             "vodka-launcher.exe",
             "game_scarlett_master.exe",
             "larp.exe",
             "larp-znver5.exe",
             "larp-launcher.exe",
-            "Delusion.exe",
-        ] {
-            let mut cmd = Command::new("tasklist");
-            cmd.args(["/FI", &format!("IMAGENAME eq {proc_name}"), "/NH"]);
-            cmd.creation_flags(CREATE_NO_WINDOW);
-            if let Ok(out) = cmd.output() {
-                let s = String::from_utf8_lossy(&out.stdout).to_ascii_lowercase();
-                if s.contains(&proc_name.to_ascii_lowercase()) {
+            "delusion.exe",
+        ];
+        let mut cmd = Command::new("tasklist");
+        cmd.args(["/FO", "CSV", "/NH"]);
+        cmd.creation_flags(CREATE_NO_WINDOW);
+        if let Ok(out) = cmd.output() {
+            let text = String::from_utf8_lossy(&out.stdout).to_ascii_lowercase();
+            for line in text.lines() {
+                let img = line.split(',').next().unwrap_or("").trim_matches('"').trim();
+                if WATCH_PROCS.contains(&img) {
                     return true;
                 }
             }
@@ -1465,53 +1492,7 @@ pub(crate) fn is_game_or_vodka_running() -> bool {
 }
 
 pub fn launch_lucia_installer(vodka_dir: &Path) -> Result<String> {
-    if is_game_or_vodka_running() {
-        bail!("게임 또는 런처(vodka.exe / vodka-launcher.exe / larp.exe / game_scarlett_master.exe)가 실행 중이면 설치기가 차단됩니다. 완전히 종료한 뒤 다시 실행해 주세요.");
-    }
-    let wh_root = crate::lucia::ensure_lucia_extracted(vodka_dir)?;
-    let exe = find_lucia_exe(&wh_root)
-        .or_else(|| find_lucia_exe(&vodka_dir.join("tools").join("Whitehorse")))
-        .context("Whitehorse 설치기(.exe)를 찾지 못했습니다. ZIP 파일을 확인해 주세요.")?;
-    let exe_dir = exe
-        .parent()
-        .context("Whitehorse 설치기 폴더 경로를 확인할 수 없습니다.")?;
-
-    strip_zone_identifiers(exe_dir);
-
-    #[cfg(windows)]
-    {
-        let exe_ps = exe.to_string_lossy().replace('\'', "''");
-        let dir_ps = exe_dir.to_string_lossy().replace('\'', "''");
-        let ps_cmd = format!(
-            "Start-Process -FilePath '{exe_ps}' -WorkingDirectory '{dir_ps}' -Verb RunAs"
-        );
-        let mut cmd = Command::new("powershell");
-        cmd.args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", &ps_cmd]);
-        cmd.creation_flags(CREATE_NO_WINDOW);
-        let out = cmd
-            .output()
-            .with_context(|| format!("Whitehorse 설치기 관리자 실행 실패: {}", exe.display()))?;
-        if !out.status.success() {
-            let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
-            bail!(
-                "Whitehorse 설치기 관리자 권한 실행이 취소되었거나 실패했습니다: {}",
-                if err.is_empty() {
-                    format!("exit {:?}", out.status.code())
-                } else {
-                    err
-                }
-            );
-        }
-    }
-    #[cfg(not(windows))]
-    {
-        Command::new(&exe)
-            .current_dir(exe_dir)
-            .spawn()
-            .with_context(|| format!("Whitehorse 설치기 실행 실패: {}", exe.display()))?;
-    }
-
-    Ok("Whitehorse 1.0.19.exe를 관리자 권한으로 실행했습니다. ① 게임 원본 폴더, ② 런처 폴더를 지정하고 [새로 설치 및 적용]을 눌러 완료하세요. (구버전 루시아 회춘모드는 먼저 삭제 필요 · 오류 시 tools/Whitehorse/files/R30.log 확인)".into())
+    crate::lucia::launch_whitehorse_studio(vodka_dir, None, None)
 }
 
 fn install_custom_asi_from_zip(vodka_dir: &Path, zip_path: &Path) -> Result<String> {

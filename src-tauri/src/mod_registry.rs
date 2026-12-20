@@ -63,7 +63,7 @@ pub fn load_registry(vodka_dir: &Path) -> ModRegistry {
     let Ok(raw) = fs::read_to_string(&path) else {
         return ModRegistry::default();
     };
-    serde_json::from_str(&raw).unwrap_or_default()
+    serde_json::from_str(raw.trim_start_matches('\u{feff}')).unwrap_or_default()
 }
 
 pub fn save_registry(vodka_dir: &Path, reg: &ModRegistry) -> Result<()> {
@@ -113,7 +113,7 @@ pub fn detect_vodka_version(vodka_dir: &Path) -> Option<String> {
     if let Some(appdata) = std::env::var_os("APPDATA") {
         let ver_json = PathBuf::from(appdata).join("vodka").join("version.json");
         if let Ok(raw) = fs::read_to_string(&ver_json) {
-            if let Ok(v) = serde_json::from_str::<serde_json::Value>(&raw) {
+            if let Ok(v) = serde_json::from_str::<serde_json::Value>(raw.trim_start_matches('\u{feff}')) {
                 if let Some(s) = v.get("version").and_then(|x| x.as_str()) {
                     let trimmed = s.trim().trim_start_matches('v');
                     if !trimmed.is_empty() {
@@ -484,7 +484,8 @@ pub fn parse_bindings_enabled(raw: &str) -> Option<bool> {
     last
 }
 
-/// Ensure `target` (`bindings.ini`) contains exactly one `Enabled = {desired}` line (flat format).
+/// Ensure `target` (`bindings.ini`) contains exactly one `Enabled = {desired}` line
+/// and migrates legacy `[Settings]`/`[Keys]` snake_case keys to official flat PascalCase.
 pub fn ensure_bindings_file_enabled(target: &Path, desired: &str) -> Result<()> {
     let existing = fs::read_to_string(target).unwrap_or_default();
     let newline = if existing.contains("\r\n") { "\r\n" } else { "\n" };
@@ -493,14 +494,53 @@ pub fn ensure_bindings_file_enabled(target: &Path, desired: &str) -> Result<()> 
     let mut found = false;
     for line in existing.trim_start_matches('\u{feff}').lines() {
         let trimmed = line.trim();
+        if trimmed.starts_with('[') && trimmed.ends_with(']') {
+            let hdr = trimmed[1..trimmed.len() - 1].trim().to_ascii_lowercase();
+            if matches!(hdr.as_str(), "settings" | "keys" | "bindings" | "general" | "options" | "mouse" | "kbm" | "controls") {
+                continue;
+            }
+        }
         if !trimmed.starts_with([';', '#']) {
-            if let Some((k, _)) = trimmed.split_once('=') {
-                if k.trim().eq_ignore_ascii_case("Enabled") {
+            if let Some((raw_k, raw_v)) = trimmed.split_once('=') {
+                let k = raw_k.trim();
+                let v = raw_v.trim();
+                let kl = k.to_ascii_lowercase();
+                if kl == "enabled" {
                     if !found {
                         out.push(format!("Enabled = {desired}"));
                         found = true;
                     }
-                    // Drop duplicate Enabled lines so Whitehorse Run.ps1 sees count == 1
+                    continue;
+                }
+                let (mapped_k, is_bool) = match kl.as_str() {
+                    "sensitivity" => ("Sensitivity", false),
+                    "native_aim" => ("NativeAim", true),
+                    "aim_sensitivity" => ("AimSensitivity", false),
+                    "invert_y" => ("InvertY", true),
+                    "menu_mouse" => ("MenuMouse", true),
+                    "prompts" => ("Prompts", false),
+                    "keyboard_driving" => ("KeyboardDriving", true),
+                    "vehicleautocenter" | "vehicle_auto_center" => ("VehicleAutoCenter", false),
+                    "native_actions" => ("NativeActions", true),
+                    "wheel_weapon_switch" => ("WheelWeaponSwitch", true),
+                    "sprint_mode" => ("SprintMode", false),
+                    _ => ("", false),
+                };
+                if !mapped_k.is_empty() {
+                    let new_v = if is_bool {
+                        match v.to_ascii_lowercase().as_str() {
+                            "true" | "1" | "on" | "yes" => "1",
+                            "false" | "0" | "off" | "no" => "0",
+                            _ => v,
+                        }
+                    } else {
+                        v
+                    };
+                    out.push(format!("{mapped_k} = {new_v}"));
+                    continue;
+                }
+                if kl == "sprint" && v.is_empty() {
+                    out.push("Sprint = none".to_string());
                     continue;
                 }
             }
@@ -585,10 +625,12 @@ pub fn list_builtin_mods_status(vodka_dir: &Path, game_dir: Option<&Path>) -> Ve
         warning: None,
     });
 
-    // 2. OptiScaler
-    let opti_active = vodka_dir.join("dxgi.dll").is_file() || vodka_dir.join("d3d12.dll").is_file();
-    let opti_disabled =
-        vodka_dir.join("dxgi.dll.disabled").is_file() || vodka_dir.join("d3d12.dll.disabled").is_file();
+    // 2. OptiScaler (distinguish from Menyoo dxgi.dll using OptiScaler.ini / OptiScaler/ / d3d12.dll)
+    let has_opti_marker = vodka_dir.join("OptiScaler.ini").is_file() || vodka_dir.join("OptiScaler").is_dir();
+    let opti_active = vodka_dir.join("d3d12.dll").is_file()
+        || (has_opti_marker && vodka_dir.join("dxgi.dll").is_file());
+    let opti_disabled = vodka_dir.join("d3d12.dll.disabled").is_file()
+        || (has_opti_marker && vodka_dir.join("dxgi.dll.disabled").is_file());
     list.push(BuiltinModStatus {
         id: "optiscaler".into(),
         name: "OptiScaler (업스케일러/FG)".into(),
@@ -761,7 +803,7 @@ pub fn list_builtin_mods_status(vodka_dir: &Path, game_dir: Option<&Path>) -> Ve
         warning: evail_warn,
     });
 
-    // 8. 루시아 외형모드 — Whitehorse (내장 v1.0.19)
+    // 8. 루시아 외형모드 — WhiteHorse MOD STUDIO v1.1.0 (온디맨드 9파일)
     let orig_gd_for_lucia = crate::lucia::resolve_original_game_dir(vodka_dir, game_dir);
     let legacy_lucia_list: Vec<String> = orig_gd_for_lucia
         .as_deref()
@@ -770,6 +812,7 @@ pub fn list_builtin_mods_status(vodka_dir: &Path, game_dir: Option<&Path>) -> Ve
         .into_iter()
         .filter_map(|p| p.file_name().and_then(|n| n.to_str()).map(str::to_string))
         .collect();
+    let studio_ready = crate::lucia::is_studio_ready(vodka_dir);
     let active_whitehorse = resolved_game_dir
         .as_deref()
         .is_some_and(crate::lucia::is_whitehorse_dir);
@@ -777,21 +820,31 @@ pub fn list_builtin_mods_status(vodka_dir: &Path, game_dir: Option<&Path>) -> Ve
         .as_deref()
         .and_then(|gd| gd.file_name().and_then(|n| n.to_str()))
         .is_some_and(crate::lucia::is_legacy_lucia_folder_name);
-    let lucia_detail = if active_whitehorse {
+    let lucia_detail = if active_whitehorse && studio_ready {
         format!(
-            "적용 중: Whitehorse {} · '외형모드 설정 · 설치'에서 재적용 또는 원본 복구 가능",
+            "적용 중 · WhiteHorse MOD STUDIO {} (9/9 파일 준비 완료)",
+            crate::lucia::WHITEHORSE_VERSION
+        )
+    } else if studio_ready {
+        format!(
+            "WhiteHorse MOD STUDIO {} (9/9 파일 준비 완료) · 외형모드 탭에서 실행해 커스터마이징하세요",
+            crate::lucia::WHITEHORSE_VERSION
+        )
+    } else if active_whitehorse {
+        format!(
+            "기존 외형모드 적용 중 · {} 스튜디오 9개 파일을 받으면 자유롭게 커스터마이징할 수 있어요",
             crate::lucia::WHITEHORSE_VERSION
         )
     } else if active_legacy_lucia {
-        "구버전 루시아 회춘모드 적용 중 · Whitehorse 설치 전 회춘모드를 먼저 삭제해 주세요.".into()
+        "구버전 루시아 회춘모드 적용 중 · WhiteHorse 설치 전 먼저 삭제해 주세요.".into()
     } else {
         format!(
-            "런처 내장 완료 (Whitehorse {}) · '외형모드 설정 · 설치'에서 원클릭 설치 또는 전용 설치기 실행 가능",
+            "외형모드 탭에서 WhiteHorse MOD STUDIO {} (9파일, 약 171MB)를 자동으로 받을 수 있어요",
             crate::lucia::WHITEHORSE_VERSION
         )
     };
     let lucia_warn = if !legacy_lucia_list.is_empty() || active_legacy_lucia {
-        Some("구버전 루시아 회춘모드가 남아 있습니다. Whitehorse와 호환되지 않으므로 먼저 삭제해 주세요.".into())
+        Some("구버전 루시아 회춘모드가 남아 있어요. WhiteHorse와 호환되지 않으므로 먼저 삭제해 주세요.".into())
     } else {
         None
     };
@@ -799,13 +852,13 @@ pub fn list_builtin_mods_status(vodka_dir: &Path, game_dir: Option<&Path>) -> Ve
         .mods
         .get("lucia")
         .map(|r| r.version.clone())
-        .filter(|v| !v.contains("R30.8") && !v.contains("r30.8"))
+        .filter(|v| !v.contains("R30.8") && !v.contains("r30.8") && !v.contains("1.0.19"))
         .unwrap_or_else(|| crate::lucia::WHITEHORSE_VERSION.to_string());
     list.push(BuiltinModStatus {
         id: "lucia".into(),
-        name: "루시아 외형모드 (Whitehorse)".into(),
+        name: "루시아 외형모드 (WhiteHorse Studio)".into(),
         category: "외형".into(),
-        installed: true,
+        installed: studio_ready || active_whitehorse,
         enabled: active_whitehorse,
         version: Some(lucia_ver),
         repo: None,
@@ -893,6 +946,10 @@ pub fn find_lucia_exe(dir: &Path) -> Option<PathBuf> {
 
     if !dir.is_dir() {
         return None;
+    }
+    let studio_exe = dir.join(crate::lucia::STUDIO_EXE_NAME);
+    if studio_exe.is_file() {
+        return Some(studio_exe);
     }
     search_named(dir).or_else(|| search_fallback(dir))
 }
@@ -1202,7 +1259,7 @@ pub fn check_mod_conflicts(
                 code: "WHITEHORSE_LEGACY_LUCIA_CONFLICT".into(),
                 title: "구버전 루시아 회춘모드 감지 (Whitehorse 비호환)".into(),
                 detail: format!(
-                    "Whitehorse {ver}는 루시아 회춘모드와 호환되지 않습니다: {}. 외형모드 탭에서 먼저 회춘모드를 삭제해 주세요.",
+                    "WhiteHorse MOD STUDIO {ver}는 구버전 루시아 회춘모드와 호환되지 않습니다: {}. 외형모드 탭에서 먼저 회춘모드를 삭제해 주세요.",
                     names.join(", "),
                     ver = crate::lucia::WHITEHORSE_VERSION
                 ),

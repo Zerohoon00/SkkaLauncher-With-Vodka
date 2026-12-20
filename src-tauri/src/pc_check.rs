@@ -524,20 +524,22 @@ fn run_ps_sync(script: &str) -> anyhow::Result<String> {
 }
 
 fn run_ps_elevated(inner_script: &str) -> anyhow::Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let ps_file = tmp.path().join("slvk_pc_fix.ps1");
+    let payload = format!("\u{feff}$ErrorActionPreference = 'Stop'\r\n{inner_script}\r\n");
+    std::fs::write(&ps_file, payload.as_bytes())?;
     let wrapper = format!(
-        "$p = Start-Process powershell.exe -Verb RunAs -WindowStyle Hidden -Wait -PassThru -ArgumentList @('-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-Command',{}); if ($null -eq $p -or $p.ExitCode -ne 0) {{ exit 1 }}",
-        ps_single_quote(inner_script)
+        "$p = Start-Process -FilePath 'powershell.exe' -Verb RunAs -WindowStyle Hidden -Wait -PassThru -ArgumentList @('-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',{}); if ($null -eq $p -or $p.ExitCode -ne 0) {{ exit 1 }}",
+        ps_single_quote(&ps_file.to_string_lossy())
     );
     run_ps_sync(&wrapper).map(|_| ())
 }
 
-fn is_valid_shader_file(name_lower: &str) -> bool {
-    name_lower.ends_with(".dxil")
-        || name_lower.ends_with(".cso")
-        || name_lower.ends_with(".hlsl")
-        || name_lower.ends_with(".bin")
-        || name_lower.ends_with(".json")
-        || name_lower.ends_with(".txt")
+fn is_temp_or_broken_shader_artifact(name_lower: &str) -> bool {
+    name_lower.ends_with(".tmp")
+        || name_lower.ends_with(".part")
+        || name_lower.ends_with(".corrupt")
+        || name_lower.ends_with(".crdownload")
 }
 
 fn clean_shader_replace_dir(vodka_dir: &Path) -> anyhow::Result<usize> {
@@ -555,7 +557,8 @@ fn clean_shader_replace_dir(vodka_dir: &Path) -> anyhow::Result<usize> {
                 stack.push(path);
             } else if meta.is_file() {
                 let lower = entry.file_name().to_string_lossy().to_ascii_lowercase();
-                if meta.len() == 0 || !is_valid_shader_file(&lower) {
+                // Preserve custom user shader files (.spv/.fx/.ini/.bak/.dxbc/.views/.cbvs/etc.) — delete only 0-byte or temp artifacts
+                if meta.len() == 0 || is_temp_or_broken_shader_artifact(&lower) {
                     std::fs::remove_file(&path)?;
                     removed += 1;
                 }
@@ -568,7 +571,7 @@ fn clean_shader_replace_dir(vodka_dir: &Path) -> anyhow::Result<usize> {
 pub fn pc_fix(id: &str, vodka_dir: &Path) -> anyhow::Result<String> {
     match id {
         "pagefile" => {
-            let ps = r#"$ErrorActionPreference = 'Stop'; $pf = "$env:SystemDrive\pagefile.sys 0 0"; Set-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Memory Management' -Name 'PagingFiles' -Type MultiString -Value @($pf)"#;
+            let ps = r#"$cs = Get-CimInstance -ClassName Win32_ComputerSystem; Set-CimInstance -InputObject $cs -Property @{ AutomaticManagedPagefile = $true } | Out-Null"#;
             run_ps_elevated(ps)
                 .map_err(|e| anyhow::anyhow!("페이징 파일 자동 관리 변경 실패 또는 취소됨: {e}"))?;
             Ok("Windows 페이징 파일을 시스템 자동 관리로 설정했어요. 재부팅 후 적용됩니다.".into())

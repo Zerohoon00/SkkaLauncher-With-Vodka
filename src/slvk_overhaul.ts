@@ -1,6 +1,7 @@
 // src/slvk_overhaul.ts
 // UI controller for 8 built-in mods + conflict guard + GitHub/ZIP auto-updater + Vice-Kor-Sub 3.3.0 + TrueKeys/Mod hotkeys
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
 
 export interface SlvkOverhaulCtx {
@@ -110,6 +111,35 @@ interface TrueKeysConfigPayload {
   bindings: TrueKeysBindingRow[];
 }
 
+interface LuciaComboInfo {
+  folder_name: string;
+  path: string;
+  style: string;
+  texture: string;
+  active: boolean;
+}
+
+interface LuciaStatus {
+  extracted: boolean;
+  mod_version: string;
+  whitehorse_installed: boolean;
+  whitehorse_active: boolean;
+  legacy_lucia_combos: string[];
+  legacy_lucia_active: boolean;
+  orig_game_dir: string | null;
+  active_game_dir: string | null;
+  active_style: string | null;
+  active_texture: string | null;
+  installed_combos: LuciaComboInfo[];
+  last_log_tail: string | null;
+  studio_dir: string | null;
+  studio_ready: boolean;
+  present_files: string[];
+  missing_files: string[];
+  studio_url: string;
+  legacy_v1019_dir: boolean;
+}
+
 interface ModHotkeyEntry {
   mod_id: string;
   mod_name: string;
@@ -133,7 +163,16 @@ export function setupSlvkOverhaul(ctx: SlvkOverhaulCtx) {
   let pendingZipPath: string | null = null;
   let lastUpdates = new Map<string, BuiltinUpdateInfo>();
   let lastVksEnabled = false;
+  let lastVksSettings: ViceSubSettings | null = null;
   let lastTkEnabled = false;
+  let lastTkProblems = 0;
+  let lastConflictItems: ModConflictItem[] = [];
+  let lastLuciaStatus: LuciaStatus | null = null;
+  let whDownloading = false;
+
+  const notifyPreflight = () => {
+    window.dispatchEvent(new CustomEvent("slvk-preflight-refresh"));
+  };
 
   const requireVodkaDir = (): string | null => {
     const dir = ctx.getVodkaDir();
@@ -159,6 +198,8 @@ export function setupSlvkOverhaul(ctx: SlvkOverhaulCtx) {
         gameDir: ctx.getGameDir(),
         dataDir: ctx.getDataDir(),
       });
+      lastConflictItems = items;
+      notifyPreflight();
       if (!items.length) {
         box.style.display = "none";
         box.innerHTML = "";
@@ -405,7 +446,7 @@ export function setupSlvkOverhaul(ctx: SlvkOverhaulCtx) {
     truekeys: "네이티브 키보드·마우스 조작 · 갤산 바인딩 지원 (bindings.ini 자동 연동)",
     vice_kor_sub: "VISE 기반 네이티브 한국어 자막 · 라디오·노래 가사 표시",
     evail_speedometer: "차량 종류별 속도계 오버레이 (F4 메뉴 · 원본 vodka.exe 안전 백업)",
-    lucia: "루시아 얼굴 · 전신 피부 · 눈동자 통합 외형 패치 (Whitehorse v1.0.19 · 구버전 회춘모드 비호환)",
+    lucia: "WhiteHorse MOD STUDIO v1.1.0 (루시아 외형 커스터마이즈 · 구버전 회춘모드 비호환)",
   };
 
   const refreshBuiltins = async () => {
@@ -659,7 +700,9 @@ export function setupSlvkOverhaul(ctx: SlvkOverhaulCtx) {
       );
       setChip("vks-chip-lyrics", st.has_lyrics ? "ok" : "unknown", st.has_lyrics ? "lyrics.tsv 적용됨" : "미연결 (선택)");
 
+      notifyPreflight();
       const cfg = await invoke<ViceSubSettings>("get_vice_kor_sub_settings", { vodkaDir: dir });
+      lastVksSettings = cfg;
       const setChk = (id: string, v: boolean) => {
         const el = byId<HTMLInputElement>(id);
         if (el) el.checked = v;
@@ -778,15 +821,18 @@ export function setupSlvkOverhaul(ctx: SlvkOverhaulCtx) {
     const dir = requireVodkaDir();
     if (!dir) return;
     const getChk = (id: string) => byId<HTMLInputElement>(id)?.checked ?? false;
-    const getNum = (id: string, fallback: number) =>
-      Number(byId<HTMLInputElement>(id)?.value ?? fallback) || fallback;
+    const getNum = (id: string, fallback: number) => {
+      const raw = byId<HTMLInputElement>(id)?.value;
+      const n = raw === undefined || raw.trim() === "" ? NaN : Number(raw);
+      return Number.isFinite(n) ? n : fallback;
+    };
     const settings: ViceSubSettings = {
       enabled: getChk("vks-opt-enabled"),
       dual_voices: getChk("vks-opt-dual"),
       dialogue_hold_ms: getNum("vks-opt-hold", 3000),
       outline: getNum("vks-opt-outline", 60),
       backdrop: getChk("vks-opt-backdrop"),
-      ambient: true,
+      ambient: lastVksSettings?.ambient ?? true,
       officers: getChk("vks-opt-dispatch"),
       central: getChk("vks-opt-dispatch"),
       air: getChk("vks-opt-dispatch"),
@@ -794,7 +840,7 @@ export function setupSlvkOverhaul(ctx: SlvkOverhaulCtx) {
       dialogue_y: getNum("vks-opt-y", 92),
       dialogue_size: getNum("vks-opt-size", 26),
       dialogue_opacity: getNum("vks-opt-opacity", 100),
-      dialogue_language: 1,
+      dialogue_language: lastVksSettings?.dialogue_language ?? 1,
       radio_enabled: getChk("vks-opt-radio"),
       lyrics_enabled: getChk("vks-opt-lyrics"),
       dispatch_enabled: getChk("vks-opt-dispatch"),
@@ -1056,6 +1102,8 @@ export function setupSlvkOverhaul(ctx: SlvkOverhaulCtx) {
       });
       lastTkPayload = payload;
       lastTkEnabled = payload.enabled;
+      lastTkProblems = payload.hooked_in_game_dir ? payload.status_problems : 0;
+      notifyPreflight();
 
       // 1) TrueKeys 상태 타일 (초록=활성, 빨강=비활성, 중립=미설치)
       const tkTile = byId("tk-state-tile");
@@ -1244,6 +1292,8 @@ export function setupSlvkOverhaul(ctx: SlvkOverhaulCtx) {
     } catch (e) {
       ctx.toast(`TrueKeys 전환 실패: ${e}`, true);
       await refreshTrueKeys();
+    } finally {
+      if (btn) btn.disabled = false;
     }
   });
 
@@ -1436,6 +1486,11 @@ export function setupSlvkOverhaul(ctx: SlvkOverhaulCtx) {
       AltRight: "Alt",
     };
     if (map[code]) return map[code];
+    // [H15] Map physical Key*/Digit* codes before ev.key so Korean IME binds cleanly
+    const keyCodeMatch = /^Key([A-Z])$/.exec(code);
+    if (keyCodeMatch) return keyCodeMatch[1];
+    const digitCodeMatch = /^Digit([0-9])$/.exec(code);
+    if (digitCodeMatch) return digitCodeMatch[1];
     if (map[key]) return map[key];
     if (key.length === 1 && /[a-zA-Z0-9]/.test(key)) return key.toUpperCase();
     return null;
@@ -1615,32 +1670,51 @@ export function setupSlvkOverhaul(ctx: SlvkOverhaulCtx) {
   });
   byId("btn-mod-hotkeys-refresh")?.addEventListener("click", () => void refreshModHotkeys());
 
-  // Wire KBM subtabs (`data-subtab-group="kbm"`)
-  const kbmSubBtns = document.querySelectorAll<HTMLButtonElement>(
-    '.subtab-bar[data-subtab-group="kbm"] .subtab-btn'
-  );
-  const kbmPanels = document.querySelectorAll<HTMLElement>(
-    '.subpanel[data-subtab-group="kbm"]'
-  );
-  kbmSubBtns.forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const target = btn.dataset.subtab;
-      kbmSubBtns.forEach((b) => {
-        const active = b.dataset.subtab === target;
-        b.classList.toggle("active", active);
-        b.setAttribute("aria-selected", String(active));
-      });
-      kbmPanels.forEach((p) => {
-        const active = p.dataset.subtab === target;
-        p.classList.toggle("active", active);
-        p.hidden = !active;
-      });
-      if (target === "truekeys") void refreshTrueKeys();
-      if (target === "mod-hotkeys") void refreshModHotkeys();
+  // [M2] KBM subtab switching is handled centrally by main.ts setupTabs()
+
+  // --- 5. Built-in 루시아 외형모드 — WhiteHorse MOD STUDIO v1.1.0 ---
+  const formatMb = (bytes: number) => `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+
+  const applyModsSearchFilter = () => {
+    const q = (byId<HTMLInputElement>("mods-search-input")?.value || "").trim().toLowerCase();
+    document.querySelectorAll<HTMLElement>("#slvk-unified-mods-card .mod-tile-list > li, #slvk-extra-builtin-list > li").forEach((li) => {
+      if (!q) {
+        li.classList.remove("hidden");
+        return;
+      }
+      const txt = (li.textContent || "").toLowerCase();
+      li.classList.toggle("hidden", !txt.includes(q));
     });
+  };
+  byId("mods-search-input")?.addEventListener("input", applyModsSearchFilter);
+
+  const canEnableStudioLaunch = (st: LuciaStatus | null): boolean =>
+    Boolean(st && st.studio_ready && st.orig_game_dir && st.legacy_lucia_combos.length === 0);
+
+  void listen<{
+    stage: string;
+    file_index: number;
+    total_files: number;
+    file_name: string;
+    file_downloaded: number;
+    file_total: number;
+    overall_downloaded: number;
+    overall_total: number;
+    percent: number;
+  }>("whitehorse-progress", (ev) => {
+    const p = ev.payload;
+    const wrap = byId("wh-dl-progress-wrap");
+    const fill = byId("wh-dl-fill");
+    const text = byId("wh-dl-text");
+    if (wrap) wrap.classList.remove("hidden");
+    const pct = Math.max(0, Math.min(100, Number(p.percent || 0)));
+    if (fill) fill.style.width = `${pct}%`;
+    if (text) {
+      const done = p.overall_downloaded > 0 ? `${formatMb(p.overall_downloaded)} / ${formatMb(p.overall_total || p.overall_downloaded)}` : "";
+      text.textContent = `[${p.file_index}/${p.total_files}] ${p.file_name} (${pct.toFixed(1)}%)${done ? ` · ${done}` : ""}`;
+    }
   });
 
-  // --- 5. Built-in 루시아 외형모드 (Whitehorse v1.0.19) Studio ---
   const refreshLucia = async () => {
     const dir = ctx.getVodkaDir();
     const statusEl = byId("lucia-status-text");
@@ -1651,43 +1725,34 @@ export function setupSlvkOverhaul(ctx: SlvkOverhaulCtx) {
     const legacyWrap = byId("lucia-legacy-warn");
     const legacyText = byId("lucia-legacy-text");
     const applyBtn = byId<HTMLButtonElement>("btn-lucia-apply");
+    const dlBtn = byId<HTMLButtonElement>("btn-wh-download");
+    const countEl = byId("wh-files-count");
+    const checklistEl = byId("wh-files-checklist");
     const combosEl = byId("lucia-combos-list");
     const logWrap = byId("lucia-log-wrap");
     const logBox = byId("lucia-log-box");
 
     if (!dir) {
-      if (statusEl) statusEl.textContent = "먼저 VODKA 폴더를 지정해 주세요.";
+      if (statusEl) statusEl.textContent = "먼저 런처 설정에서 VODKA 폴더를 지정해 주세요.";
       return;
     }
     try {
-      const st = await invoke<{
-        extracted: boolean;
-        mod_version: string;
-        whitehorse_installed: boolean;
-        whitehorse_active: boolean;
-        legacy_lucia_combos: string[];
-        legacy_lucia_active: boolean;
-        orig_game_dir: string | null;
-        active_game_dir: string | null;
-        active_style: string | null;
-        active_texture: string | null;
-        installed_combos: Array<{
-          folder_name: string;
-          path: string;
-          style: string;
-          texture: string;
-          active: boolean;
-        }>;
-        last_log_tail: string | null;
-      }>("get_lucia_status", { vodkaDir: dir, gameDir: ctx.getGameDir() });
+      const st = await invoke<LuciaStatus>("get_lucia_status", { vodkaDir: dir, gameDir: ctx.getGameDir() });
+      lastLuciaStatus = st;
+      notifyPreflight();
 
       const hasLegacy = st.legacy_lucia_combos.length > 0;
+      const present = Array.isArray(st.present_files) ? st.present_files : [];
+      const missing = Array.isArray(st.missing_files) ? st.missing_files : [];
+
       if (tile) {
         tile.dataset.state = !st.orig_game_dir || hasLegacy
           ? "disabled"
           : st.whitehorse_active
             ? "active"
-            : "uninstalled";
+            : st.studio_ready
+              ? "installed"
+              : "uninstalled";
       }
       if (pill) {
         pill.textContent = !st.orig_game_dir
@@ -1696,13 +1761,13 @@ export function setupSlvkOverhaul(ctx: SlvkOverhaulCtx) {
             ? "구버전 회춘모드 감지"
             : st.whitehorse_active
               ? `적용 중 (${st.mod_version})`
-              : st.whitehorse_installed
-                ? "설치됨 (비활성)"
-                : "내장 대기 중";
+              : st.studio_ready
+                ? "Studio 준비 완료"
+                : `파일 ${present.length}/9`;
         pill.className = `state-badge ${
           !st.orig_game_dir || hasLegacy
             ? "state-badge-off"
-            : st.whitehorse_active
+            : st.whitehorse_active || st.studio_ready
               ? "state-badge-ok"
               : "state-badge-muted"
         }`;
@@ -1711,13 +1776,13 @@ export function setupSlvkOverhaul(ctx: SlvkOverhaulCtx) {
         if (!st.orig_game_dir) {
           statusEl.textContent = "게임 원본 폴더(game_scarlett_master.exe 위치)를 먼저 지정해 주세요.";
         } else if (hasLegacy) {
-          statusEl.textContent = "구버전 루시아 회춘모드가 남아 있습니다. Whitehorse와 호환되지 않으니 먼저 삭제해 주세요.";
+          statusEl.textContent = "구버전 루시아 회춘모드가 남아 있습니다. WhiteHorse와 호환되지 않으니 먼저 삭제해 주세요.";
         } else if (st.whitehorse_active) {
-          statusEl.textContent = `적용됨: Whitehorse ${st.mod_version} (100% 통합 외형 · 런처 자동 연결 완료)`;
-        } else if (st.whitehorse_installed) {
-          statusEl.textContent = `Whitehorse ${st.mod_version}가 설치되어 있습니다. '새로 설치 및 적용'을 누르면 다시 연결됩니다.`;
+          statusEl.textContent = `적용 중: ${st.mod_version} · Studio ${present.length}/9 파일 준비됨`;
+        } else if (st.studio_ready) {
+          statusEl.textContent = `WhiteHorse MOD STUDIO ${st.mod_version} 준비 완료! [실행] 버튼을 눌러 커스터마이즈 · 적용하세요.`;
         } else {
-          statusEl.textContent = `런처에 Whitehorse ${st.mod_version} 패키지가 내장되어 있어요. 게임·런처 종료 후 바로 설치할 수 있습니다.`;
+          statusEl.textContent = `스튜디오 파일이 ${missing.length}개 부족해요. 아래 버튼으로 9개 파일을 한 번에 내려받거나 수동으로 가져오세요.`;
         }
       }
       if (origEl) {
@@ -1725,14 +1790,29 @@ export function setupSlvkOverhaul(ctx: SlvkOverhaulCtx) {
       }
       if (pickBtn) pickBtn.style.display = st.orig_game_dir ? "none" : "inline-flex";
 
-      if (legacyWrap) {
-        legacyWrap.style.display = hasLegacy ? "block" : "none";
-      }
+      if (legacyWrap) legacyWrap.style.display = hasLegacy ? "block" : "none";
       if (legacyText && hasLegacy) {
-        legacyText.textContent = `⚠ 구버전 루시아 회춘모드(${st.legacy_lucia_combos.join(", ")})가 감지되었습니다. Whitehorse와 호환되지 않으니 먼저 삭제해 주세요!`;
+        legacyText.textContent = `⚠ 구버전 루시아 회춘모드(${st.legacy_lucia_combos.join(", ")})가 감지되었습니다. WhiteHorse와 호환되지 않으니 먼저 삭제해 주세요!`;
       }
       if (applyBtn) {
-        applyBtn.disabled = !st.orig_game_dir || hasLegacy;
+        applyBtn.disabled = !canEnableStudioLaunch(st);
+      }
+      if (dlBtn && !whDownloading) {
+        dlBtn.textContent = st.studio_ready
+          ? "Studio 파일 다시 다운로드 (9개)"
+          : "WhiteHorse Studio v1.1.0 다운로드 (9개 파일 · 171 MB)";
+      }
+
+      if (countEl) countEl.textContent = `${present.length} / ${present.length + missing.length || 9} 파일 준비됨`;
+      if (checklistEl) {
+        const chips: string[] = [];
+        for (const f of present) {
+          chips.push(`<span class="wh-file-chip is-ready">✓ ${escHtml(f)}</span>`);
+        }
+        for (const f of missing) {
+          chips.push(`<span class="wh-file-chip is-missing">○ ${escHtml(f)}</span>`);
+        }
+        checklistEl.innerHTML = chips.join("");
       }
 
       if (combosEl) {
@@ -1742,9 +1822,29 @@ export function setupSlvkOverhaul(ctx: SlvkOverhaulCtx) {
           combosEl.innerHTML = st.installed_combos
             .map(
               (c) =>
-                `<span class="state-badge ${c.active ? "state-badge-ok" : "state-badge-muted"}" style="margin:2px 4px 2px 0;">${escHtml(c.folder_name)} (${escHtml(c.style)} · ${escHtml(c.texture)})${c.active ? " · 적용 중" : ""}</span>`
+                `<button type="button" class="wh-combo-btn${c.active ? " is-active" : ""}" data-wh-combo="${escHtml(c.folder_name)}"${c.active ? " disabled" : ""}>${c.active ? "✓ " : ""}${escHtml(c.folder_name)} · ${escHtml(c.style)}/${escHtml(c.texture)}${c.active ? " (적용 중)" : " (전환)"}</button>`
             )
             .join("");
+          combosEl.querySelectorAll<HTMLButtonElement>("[data-wh-combo]").forEach((btn) => {
+            btn.addEventListener("click", async () => {
+              const folderName = btn.dataset.whCombo;
+              if (!folderName) return;
+              btn.disabled = true;
+              try {
+                const msg = await invoke<string>("activate_whitehorse_combo", {
+                  vodkaDir: dir,
+                  gameDir: ctx.getGameDir(),
+                  folderName,
+                });
+                ctx.toast(msg);
+                await ctx.refreshAll?.();
+                await refreshLucia();
+              } catch (e) {
+                ctx.toast(`조합 전환 실패: ${e}`, true);
+                btn.disabled = false;
+              }
+            });
+          });
         }
       }
 
@@ -1758,6 +1858,27 @@ export function setupSlvkOverhaul(ctx: SlvkOverhaulCtx) {
       }
     } catch (e) {
       if (statusEl) statusEl.textContent = `상태 조회 실패: ${e}`;
+    }
+  };
+
+  const handleImportStudioFolder = async () => {
+    const dir = requireVodkaDir();
+    if (!dir) return;
+    const selected = await open({
+      directory: true,
+      multiple: false,
+      title: "WhiteHorse MOD STUDIO 9개 파일이 있는 폴더 선택",
+    });
+    if (!selected || Array.isArray(selected)) return;
+    try {
+      const msg = await invoke<string>("import_whitehorse_studio_folder", {
+        vodkaDir: dir,
+        srcDir: selected,
+      });
+      ctx.toast(msg);
+      await refreshLucia();
+    } catch (e) {
+      ctx.toast(`폴더 가져오기 실패: ${e}`, true);
     }
   };
 
@@ -1775,18 +1896,54 @@ export function setupSlvkOverhaul(ctx: SlvkOverhaulCtx) {
   });
 
   byId("btn-lucia-refresh")?.addEventListener("click", () => void refreshLucia());
+  byId("btn-wh-open-page")?.addEventListener("click", () => {
+    const url = lastLuciaStatus?.studio_url || "https://preview77.tistory.com/33";
+    void invoke("open_url", { url });
+  });
   byId("btn-lucia-open-external")?.addEventListener("click", async () => {
     const dir = requireVodkaDir();
     if (!dir) return;
+    const studioPath = lastLuciaStatus?.studio_dir || `${dir}\\tools\\WhitehorseStudio`;
     try {
-      const msg = await invoke<string>("launch_lucia_installer", { vodkaDir: dir });
-      ctx.toast(msg);
+      await invoke("open_folder", { path: studioPath });
     } catch (e) {
-      ctx.toast(`외부 설치기 실행 실패: ${e}`, true);
+      ctx.toast(`폴더 열기 실패: ${e}`, true);
     }
   });
-  byId("btn-lucia-replace-zip")?.addEventListener("click", () => {
-    byId("btn-slvk-pick-zip")?.click();
+  byId("btn-wh-import-folder")?.addEventListener("click", () => void handleImportStudioFolder());
+  byId("btn-lucia-replace-zip")?.addEventListener("click", () => void handleImportStudioFolder());
+
+  byId("btn-wh-download")?.addEventListener("click", async () => {
+    const dir = requireVodkaDir();
+    if (!dir || whDownloading) return;
+    const btn = byId<HTMLButtonElement>("btn-wh-download");
+    const wrap = byId("wh-dl-progress-wrap");
+    const fill = byId("wh-dl-fill");
+    const text = byId("wh-dl-text");
+    whDownloading = true;
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = "다운로드 중...";
+    }
+    if (wrap) wrap.classList.remove("hidden");
+    if (fill) fill.style.width = "0%";
+    if (text) text.textContent = "공식 배포 페이지에서 파일 목록 확인 중...";
+    try {
+      const msg = await invoke<string>("download_whitehorse_studio", { vodkaDir: dir });
+      ctx.toast(msg);
+    } catch (e) {
+      ctx.toast(`다운로드 실패: ${e}`, true);
+    } finally {
+      whDownloading = false;
+      if (btn) btn.disabled = false;
+      if (wrap) wrap.classList.add("hidden");
+      await refreshLucia();
+    }
+  });
+
+  byId("btn-wh-dl-cancel")?.addEventListener("click", () => {
+    void invoke("cancel_whitehorse_download");
+    ctx.toast("다운로드 취소를 요청했어요.");
   });
 
   byId("btn-lucia-remove-legacy")?.addEventListener("click", async () => {
@@ -1817,31 +1974,29 @@ export function setupSlvkOverhaul(ctx: SlvkOverhaulCtx) {
   byId("btn-lucia-apply")?.addEventListener("click", async () => {
     const dir = requireVodkaDir();
     if (!dir) return;
+    if (!lastLuciaStatus?.studio_ready) {
+      ctx.toast("먼저 WhiteHorse MOD STUDIO 9개 파일을 다운로드하거나 폴더에서 가져와 주세요.", true);
+      return;
+    }
     const btn = byId<HTMLButtonElement>("btn-lucia-apply");
-    const origLabel = btn?.textContent || "새로 설치 및 적용 (원클릭)";
+    const origLabel = btn?.textContent || "WhiteHorse MOD STUDIO 실행 (관리자 권한)";
     if (btn) {
       btn.disabled = true;
-      btn.textContent = "관리자 권한으로 설치 중...";
+      btn.textContent = "스튜디오 실행 중...";
     }
     try {
-      const msg = await invoke<string>("install_lucia_combo", {
+      const msg = await invoke<string>("launch_whitehorse_studio", {
         vodkaDir: dir,
         gameDir: ctx.getGameDir(),
         dataDir: ctx.getDataDir(),
-        style: "100",
-        texture: "Full",
       });
       ctx.toast(msg);
-      await ctx.refreshAll?.();
-      await refreshBuiltins();
-      await renderConflicts();
-      await refreshLucia();
     } catch (e) {
-      ctx.toast(`Whitehorse 설치 실패: ${e}`, true);
-      await refreshLucia();
+      ctx.toast(`Studio 실행 실패: ${e}`, true);
     } finally {
+      await refreshLucia();
       if (btn) {
-        btn.disabled = false;
+        btn.disabled = !canEnableStudioLaunch(lastLuciaStatus);
         btn.textContent = origLabel;
       }
     }
@@ -1882,12 +2037,6 @@ export function setupSlvkOverhaul(ctx: SlvkOverhaulCtx) {
     }
   });
 
-  document
-    .querySelector<HTMLButtonElement>('.subtab-bar[data-subtab-group="mods"] [data-subtab="lucia"]')
-    ?.addEventListener("click", () => {
-      void refreshLucia();
-    });
-
   const refreshAllOverhaul = async () => {
     await Promise.all([
       refreshBuiltins(),
@@ -1897,14 +2046,29 @@ export function setupSlvkOverhaul(ctx: SlvkOverhaulCtx) {
       refreshModHotkeys(),
       refreshLucia(),
     ]);
+    applyModsSearchFilter();
+    notifyPreflight();
   };
+
+  const getPreflightInfo = () => ({
+    conflicts: lastConflictItems.length,
+    conflictErrors: lastConflictItems.filter((i) => i.severity === "error" || i.severity === "critical").length,
+    tkEnabled: lastTkEnabled,
+    tkProblems: lastTkProblems,
+    luciaActive: Boolean(lastLuciaStatus?.whitehorse_active),
+    luciaReady: Boolean(lastLuciaStatus?.studio_ready),
+    luciaHasLegacy: Boolean(lastLuciaStatus?.legacy_lucia_combos?.length),
+    vksEnabled: lastVksEnabled,
+  });
 
   return {
     refreshAllOverhaul,
     refreshBuiltins,
+    renderConflicts,
     refreshViceKorSub,
     refreshTrueKeys,
     refreshModHotkeys,
     refreshLucia,
+    getPreflightInfo,
   };
 }

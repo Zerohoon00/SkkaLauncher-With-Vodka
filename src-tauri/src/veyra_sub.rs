@@ -174,7 +174,10 @@ fn is_optiscaler_present(vodka_dir: &Path) -> bool {
 }
 
 fn is_vise_present(vodka_dir: &Path) -> bool {
-    vodka_dir.join("xinput1_4.dll").is_file() && vodka_dir.join("vise_core.dll").is_file()
+    vodka_dir.join("vise_core.dll").is_file()
+        && (vodka_dir.join("version.dll").is_file()
+            || vodka_dir.join("dinput8.dll").is_file()
+            || vodka_dir.join("xinput1_4.dll").is_file())
 }
 
 /// 바이너리 내부 ASCII/UTF-16LE 마커로 ReShade DLL 여부 판별 (OptiScaler d3d12.dll 오인 방지)
@@ -1028,7 +1031,7 @@ fn read_police_hud_setting(vodka_dir: &Path) -> bool {
         .join("engine")
         .join("police_npc_settings.json");
     if let Ok(raw) = fs::read_to_string(&settings_path) {
-        if let Ok(v) = serde_json::from_str::<serde_json::Value>(&raw) {
+        if let Ok(v) = serde_json::from_str::<serde_json::Value>(raw.trim_start_matches('\u{feff}')) {
             if let Some(b) = v.get("hud").and_then(|x| x.as_bool()) {
                 return b;
             }
@@ -1046,7 +1049,7 @@ fn write_police_npc_settings(vodka_dir: &Path, police_enabled: bool) -> Result<(
     let mut obj: serde_json::Map<String, serde_json::Value> = if settings_path.is_file() {
         fs::read_to_string(&settings_path)
             .ok()
-            .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+            .and_then(|s| serde_json::from_str::<serde_json::Value>(s.trim_start_matches('\u{feff}')).ok())
             .and_then(|v| v.as_object().cloned())
             .unwrap_or_default()
     } else {
@@ -1270,16 +1273,6 @@ fn install_single_loose_file(
         fs::create_dir_all(&scripts_dir)?;
         fs::copy(file_path, scripts_dir.join(fname))?;
         return Ok("VISE police_hud_wanted.luau 설치 완료".to_string());
-    }
-
-    if vodka_dir
-        .join("kosub")
-        .join("engine")
-        .join("police_npc_engine.py")
-        .is_file()
-    {
-        write_police_npc_settings(vodka_dir, police_enabled)?;
-        write_kosub_ini(vodka_dir, Some(police_enabled))?;
     }
 
     bail!("지원하지 않는 단일 파일 형식이에요: {}", fname)
@@ -1550,7 +1543,7 @@ fn generate_kosub_manifest(gamesub: &Path, channels: &KosubChannels) -> Result<(
 
     let raw = fs::read_to_string(&dist_manifest).context("resources.json 읽기 실패")?;
     let root: serde_json::Value =
-        serde_json::from_str(&raw).context("resources.json 파싱 실패")?;
+        serde_json::from_str(raw.trim_start_matches('\u{feff}')).context("resources.json 파싱 실패")?;
 
     let mut keep: Vec<serde_json::Value> = Vec::new();
     if let Some(arr) = root.get("resources").and_then(|v| v.as_array()) {

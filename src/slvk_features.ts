@@ -198,7 +198,7 @@ export function setupSlvkFeatures(ctx: SlvkFeaturesCtx) {
     const wrap = el("snap-list");
     if (!wrap) return;
     if (!snapDir) {
-      wrap.innerHTML = '<div class="empty-state">경로 설정에서 세이브/스냅샷 폴더를 확인해 주세요.</div>';
+      wrap.innerHTML = '<div class="empty-state">런처 설정에서 세이브/스냅샷 폴더를 확인해 주세요.</div>';
       return;
     }
     try {

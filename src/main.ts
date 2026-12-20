@@ -1,11 +1,14 @@
 import { invoke } from '@tauri-apps/api/core';
+import { listen } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { open, save } from '@tauri-apps/plugin-dialog';
+import { setupCommandPalette } from './command_palette';
 import { setupGraphics, type GraphicsController } from './graphics';
 import { setupKbm } from './kbm_ui';
 import { setupSlvkFeatures } from './slvk_features';
 import { setupSlvkOverhaul } from './slvk_overhaul';
 import { setupVodkaSuite } from './vodka_suite';
+import type { VramStatusSummary } from './vram_fit';
 import type {
   AppStatus,
   DetectedMod,
@@ -39,7 +42,7 @@ let launcherPrefs: LauncherPrefs = {
 let coreModUpdates: UpdateItem[] = [];
 let managedMods: ManagedMod[] = [];
 let detectedMods: DetectedMod[] = [];
-let toastTimer: number | null = null;
+type ToastKind = 'info' | 'ok' | 'warn' | 'error';
 
 function $(id: string): HTMLElement {
   const el = document.getElementById(id);
@@ -47,15 +50,78 @@ function $(id: string): HTMLElement {
   return el;
 }
 
-function showToast(message: string, duration = 3200): void {
-  const el = $('toast');
-  el.textContent = message;
-  el.classList.remove('hidden');
-  if (toastTimer !== null) window.clearTimeout(toastTimer);
-  toastTimer = window.setTimeout(() => {
-    el.classList.add('hidden');
-    toastTimer = null;
-  }, duration);
+function inferToastKind(msg: string, explicit?: ToastKind): ToastKind {
+  if (explicit) return explicit;
+  if (/실패|오류|충돌|불가|없어요|필요해요|거부|취소/.test(msg)) return 'error';
+  if (/주의|경고/.test(msg)) return 'warn';
+  if (/완료|저장했|적용했|복구했|설치했|되돌렸|시작했|종료했/.test(msg)) return 'ok';
+  return 'info';
+}
+
+function showToast(
+  message: string,
+  durationOrKind: number | ToastKind = 3500,
+  opts?: { actionLabel?: string; onAction?: () => void; durationMs?: number }
+): void {
+  const region = document.getElementById('toast-region');
+  const explicitKind = typeof durationOrKind === 'string' ? durationOrKind : undefined;
+  const kind = inferToastKind(message, explicitKind);
+  const duration =
+    opts?.durationMs ??
+    (typeof durationOrKind === 'number' ? durationOrKind : kind === 'error' ? 6000 : 3500);
+
+  if (!region) {
+    const el = $('toast');
+    el.textContent = message;
+    el.classList.remove('hidden');
+    window.setTimeout(() => el.classList.add('hidden'), duration);
+    return;
+  }
+
+  while (region.children.length >= 3) {
+    region.firstElementChild?.remove();
+  }
+
+  const card = document.createElement('div');
+  card.className = `toast-item is-${kind}`;
+  card.setAttribute('role', kind === 'error' ? 'alert' : 'status');
+
+  const text = document.createElement('span');
+  text.className = 'toast-msg';
+  text.textContent = message;
+  card.appendChild(text);
+
+  let timer: number | null = null;
+  const dismiss = () => {
+    if (timer !== null) {
+      window.clearTimeout(timer);
+      timer = null;
+    }
+    card.remove();
+  };
+
+  if (opts?.actionLabel && opts?.onAction) {
+    const actBtn = document.createElement('button');
+    actBtn.type = 'button';
+    actBtn.className = 'toast-action-btn';
+    actBtn.textContent = opts.actionLabel;
+    actBtn.addEventListener('click', () => {
+      dismiss();
+      opts.onAction?.();
+    });
+    card.appendChild(actBtn);
+  }
+
+  const closeBtn = document.createElement('button');
+  closeBtn.type = 'button';
+  closeBtn.className = 'toast-close-btn';
+  closeBtn.setAttribute('aria-label', '알림 닫기');
+  closeBtn.textContent = '×';
+  closeBtn.addEventListener('click', dismiss);
+  card.appendChild(closeBtn);
+
+  region.appendChild(card);
+  timer = window.setTimeout(dismiss, duration);
 }
 
 function formatBytes(bytes: number): string {
@@ -85,17 +151,6 @@ function formatStamp(): string {
   const hh = String(d.getHours()).padStart(2, '0');
   const mi = String(d.getMinutes()).padStart(2, '0');
   return `${yy}${mm}${dd}-${hh}${mi}`;
-}
-
-function setChip(chipId: string, verId: string, active: boolean, label: string, versionText: string): void {
-  const chip = $(chipId);
-  const pill = chip.querySelector('.status-pill');
-  if (pill) {
-    pill.textContent = label;
-    pill.classList.remove('is-installed', 'is-update', 'is-missing');
-    pill.classList.add(active ? 'is-installed' : 'is-missing');
-  }
-  $(verId).textContent = versionText;
 }
 
 function getActiveSaveDir(): string | null {
@@ -169,14 +224,22 @@ function setupWindowControls(): void {
   // .titlebar uses Tauri v2 native `data-tauri-drag-region` for drag + double-click maximize
   $('win-min').addEventListener('click', () => { void win.minimize(); });
   $('win-max').addEventListener('click', () => { void win.toggleMaximize(); });
+  const openCloseSheet = () => {
+    ($('chk-close-remember') as HTMLInputElement).checked = false;
+    $('close-sheet').classList.remove('hidden');
+  };
+  // [M5] Handle OS close button event emitted by Rust when close_behavior == "ask"
+  void listen('slvk-close-requested', () => {
+    openCloseSheet();
+  });
+
   $('win-close').addEventListener('click', () => {
     if (launcherPrefs.close_behavior === 'tray') {
       void invoke('hide_to_tray');
     } else if (launcherPrefs.close_behavior === 'exit') {
       void invoke('exit_app');
     } else {
-      ($('chk-close-remember') as HTMLInputElement).checked = false;
-      $('close-sheet').classList.remove('hidden');
+      openCloseSheet();
     }
   });
 
@@ -332,143 +395,10 @@ function renderStatus(status: AppStatus): void {
   ($('btn-export-save') as HTMLButtonElement).disabled = !getActiveSaveDir() || status.saves.file_count === 0;
   ($('btn-import-save') as HTMLButtonElement).disabled = !getActiveSaveDir();
 
-  renderCoreMods();
+  updateModsDot();
   void refreshOnboardingCard();
   void refreshHealthPill();
-}
-
-// Integrated Core Mods (legacy container guard — unified into #slvk-unified-mods-card)
-function renderCoreMods(): void {
-  const container = document.getElementById('core-mod-list');
-  if (!container) {
-    updateModsDot();
-    return;
-  }
-  const rows: { id: 'menyoo' | 'mfg'; name: string; repo: string; enabled: boolean; installed: boolean; version: string }[] = [];
-
-  if (currentStatus?.menyoo.installed) {
-    rows.push({
-      id: 'menyoo',
-      name: 'Menyoo DX12 (한글 유지)',
-      repo: 'joeplenty/menyoo-dx12',
-      enabled: currentStatus.menyoo.enabled,
-      installed: true,
-      version: currentStatus.menyoo.version || '설치됨',
-    });
-  }
-  if (currentStatus?.mfg.installed) {
-    rows.push({
-      id: 'mfg',
-      name: 'MFG Unlocker',
-      repo: 'dashdogy/MFG-Unlocker',
-      enabled: currentStatus.mfg.enabled,
-      installed: true,
-      version: currentStatus.packages.mfg_ver || '설치됨',
-    });
-  }
-
-  if (rows.length === 0) {
-    container.innerHTML = '<div class="empty-state">설치 탭에서 Menyoo DX12 또는 MFG Unlocker를 설치하면 여기에서 통합 관리할 수 있어요.</div>';
-    return;
-  }
-
-  container.innerHTML = '';
-  for (const r of rows) {
-    const upd = coreModUpdates.find((u) => u.id === r.id);
-    const card = document.createElement('div');
-    card.className = 'mod-card';
-
-    const top = document.createElement('div');
-    top.className = 'mod-card-top';
-    const info = document.createElement('div');
-    const title = document.createElement('div');
-    title.className = 'mod-card-title';
-    title.textContent = r.name;
-    const repo = document.createElement('div');
-    repo.className = 'mod-card-repo';
-    repo.textContent = `${r.repo} · ${r.enabled ? '활성' : '비활성'}`;
-    info.appendChild(title);
-    info.appendChild(repo);
-
-    const pill = document.createElement('span');
-    pill.className = `status-pill num ${upd?.error ? 'error' : upd?.has_update && upd?.can_update ? 'warn' : r.enabled ? 'ok' : 'warn'}`;
-    pill.textContent = upd?.error
-      ? '확인 실패'
-      : upd?.has_update && upd?.can_update
-        ? `${r.version} → ${upd.latest_version}`
-        : r.version;
-
-    top.appendChild(info);
-    top.appendChild(pill);
-
-    const actions = document.createElement('div');
-    actions.className = 'inline-actions wrap';
-    const toggleBtn = document.createElement('button');
-    toggleBtn.type = 'button';
-    toggleBtn.className = `btn btn-soft btn-sm ${r.enabled ? 'btn-active-on' : ''}`;
-    toggleBtn.textContent = r.enabled ? '끄기' : '켜기';
-    toggleBtn.addEventListener('click', () => void handleToggleComp(r.id, !r.enabled));
-    actions.appendChild(toggleBtn);
-
-    if (upd?.has_update && upd.can_update && upd.download_url) {
-      const updBtn = document.createElement('button');
-      updBtn.type = 'button';
-      updBtn.className = 'btn btn-primary btn-sm';
-      updBtn.textContent = '업데이트';
-      updBtn.addEventListener('click', async () => {
-        if (!currentStatus?.vodka_dir) return;
-        updBtn.disabled = true;
-        updBtn.textContent = '적용 중...';
-        try {
-          const res = await invoke<InstallResult>('update_component', {
-            id: r.id,
-            vodkaDir: currentStatus.vodka_dir,
-            downloadUrl: upd.download_url,
-          });
-          showToast(res.message);
-          await refreshStatus(currentStatus.vodka_dir);
-          await handleCheckCoreMods();
-        } catch (err) {
-          showToast(`업데이트 실패: ${String(err)}`);
-          updBtn.disabled = false;
-          updBtn.textContent = '업데이트';
-        }
-      });
-      actions.appendChild(updBtn);
-    }
-
-    const ghBtn = document.createElement('button');
-    ghBtn.type = 'button';
-    ghBtn.className = 'btn btn-ghost btn-sm';
-    ghBtn.textContent = 'GitHub 열기';
-    ghBtn.addEventListener('click', () => {
-      void invoke('open_url', { url: `https://github.com/${r.repo}` });
-    });
-    actions.appendChild(ghBtn);
-
-    if (r.id === 'menyoo') {
-      const koBtn = document.createElement('button');
-      koBtn.type = 'button';
-      koBtn.className = 'btn btn-soft btn-sm';
-      koBtn.textContent = '한글 업데이트';
-      koBtn.addEventListener('click', () => {
-        $('ko-sheet').classList.remove('hidden');
-      });
-      actions.appendChild(koBtn);
-    }
-
-    const rmBtn = document.createElement('button');
-    rmBtn.type = 'button';
-    rmBtn.className = 'btn btn-danger-soft btn-sm';
-    rmBtn.textContent = '제거';
-    rmBtn.addEventListener('click', () => void handleRemoveComp(r.id, r.name));
-    actions.appendChild(rmBtn);
-
-    card.appendChild(top);
-    card.appendChild(actions);
-    container.appendChild(card);
-  }
-  updateModsDot();
+  refreshPreflightStrip();
 }
 
 function updateModsDot(): void {
@@ -477,31 +407,12 @@ function updateModsDot(): void {
   $('mods-dot').classList.toggle('hidden', !(hasCore || hasCustom));
 }
 
-async function handleCheckCoreMods(): Promise<void> {
-  if (!currentStatus?.vodka_dir) return;
-  const btn = document.getElementById('btn-check-core-mods') as HTMLButtonElement | null;
-  if (!btn) return;
-  btn.disabled = true;
-  btn.textContent = '확인 중...';
-  try {
-    coreModUpdates = await invoke<UpdateItem[]>('check_core_mod_updates', { vodkaDir: currentStatus.vodka_dir });
-    renderCoreMods();
-    const cnt = coreModUpdates.filter((u) => u.has_update && u.can_update).length;
-    showToast(cnt > 0 ? `기본 모드 업데이트가 ${cnt}개 있어요.` : '기본 핵심 모드가 최신 상태예요.');
-  } catch (err) {
-    showToast(`확인 실패: ${String(err)}`);
-  } finally {
-    btn.disabled = false;
-    btn.textContent = '최신 버전 확인';
-  }
-}
-
 // Graphics logic moved to src/graphics.ts
 
 // Diagnostics
 async function handleRunDiagnostics(manual = false): Promise<void> {
   if (!currentStatus?.vodka_dir) {
-    showToast('먼저 경로 설정에서 VODKA 폴더를 지정해 주세요.');
+    showToast('먼저 런처 설정에서 VODKA 폴더를 지정해 주세요.');
     return;
   }
   const btn = $('btn-run-diag') as HTMLButtonElement | null;
@@ -881,11 +792,90 @@ const activeSubtabs: Record<string, string> = {
 let onboardingDismissed = false;
 let currentHealthAction: (() => void) | null = null;
 
+function setPfPill(id: string, state: 'ok' | 'warn' | 'error', val: string): void {
+  const pill = document.getElementById(id);
+  if (!pill) return;
+  pill.classList.remove('is-ok', 'is-warn', 'is-error');
+  pill.classList.add(`is-${state}`);
+  const valEl = pill.querySelector('.pf-val');
+  if (valEl) valEl.textContent = val;
+}
+
+function refreshPreflightStrip(vramOverride?: VramStatusSummary): void {
+  const overall = document.getElementById('preflight-overall');
+  if (!overall) return;
+  const vram = vramOverride ?? graphicsCtrl?.getVramSummary() ?? { state: 'ok', label: '확인 중', detail: '' };
+  const pf = slvkOverhaul?.getPreflightInfo?.();
+
+  const vState: 'ok' | 'warn' | 'error' = vram.state;
+  setPfPill('pf-vram', vState, vram.label.replace(/^[✓▲⛔]s*/, ''));
+
+  const inputState: 'ok' | 'warn' | 'error' = !pf
+    ? 'ok'
+    : pf.tkProblems > 0
+      ? 'error'
+      : pf.tkEnabled
+        ? 'ok'
+        : 'warn';
+  setPfPill(
+    'pf-input',
+    inputState,
+    !pf ? '확인 중' : pf.tkProblems > 0 ? `오류 ${pf.tkProblems}건` : pf.tkEnabled ? 'TrueKeys 활성' : '기본 키마'
+  );
+
+  const conflictState: 'ok' | 'warn' | 'error' = !pf
+    ? 'ok'
+    : pf.conflictErrors > 0
+      ? 'error'
+      : pf.conflicts > 0
+        ? 'warn'
+        : 'ok';
+  setPfPill(
+    'pf-conflicts',
+    conflictState,
+    !pf ? '확인 중' : pf.conflicts > 0 ? `주의 ${pf.conflicts}건` : '없음'
+  );
+
+  const appState: 'ok' | 'warn' | 'error' = !pf
+    ? 'ok'
+    : pf.luciaHasLegacy
+      ? 'error'
+      : pf.luciaActive || pf.vksEnabled || pf.luciaReady
+        ? 'ok'
+        : 'warn';
+  const appText = !pf
+    ? '확인 중'
+    : pf.luciaHasLegacy
+      ? '구버전 감지'
+      : [
+          pf.luciaActive ? '외형 활성' : pf.luciaReady ? 'Studio 준비' : '외형 대기',
+          pf.vksEnabled ? '한글자막' : '',
+        ]
+          .filter(Boolean)
+          .join(' · ');
+  setPfPill('pf-appearance', appState, appText);
+
+  const hasError = !currentStatus?.vodka_exe_exists || [vState, inputState, conflictState, appState].includes('error');
+  const hasWarn = !hasError && [vState, inputState, conflictState, appState].includes('warn');
+  overall.classList.remove('is-ok', 'is-warn', 'is-error');
+  if (hasError) {
+    overall.classList.add('is-error');
+    overall.textContent = '⛔ 해결 필요';
+  } else if (hasWarn) {
+    overall.classList.add('is-warn');
+    overall.textContent = '▲ 확인 필요';
+  } else {
+    overall.classList.add('is-ok');
+    overall.textContent = '✓ 실행 준비 완료';
+  }
+}
+
 function dispatchTabRefresh(tab: string, subtab?: string): void {
   if (tab === 'home') {
     void vodkaSuite?.loadHomeControls();
     void refreshOnboardingCard();
     void refreshHealthPill();
+    refreshPreflightStrip();
     return;
   }
   if (tab === 'graphics') { void graphicsCtrl?.reload(); return; }
@@ -898,9 +888,16 @@ function dispatchTabRefresh(tab: string, subtab?: string): void {
   if (tab === 'save') { void slvkCtrl?.refreshSnapshots(); return; }
   if (tab === 'mods') {
     const sub = subtab ?? activeSubtabs.mods ?? 'core';
-    if (sub === 'core') void slvkOverhaul?.refreshBuiltins();
+    if (sub === 'core') {
+      void slvkOverhaul?.refreshBuiltins();
+      void slvkOverhaul?.renderConflicts();
+    }
     if (sub === 'kor-sub') void slvkOverhaul?.refreshViceKorSub();
-    if (sub === 'manage') void slvkCtrl?.refreshNativeMods();
+    if (sub === 'lucia') void slvkOverhaul?.refreshLucia();
+    if (sub === 'manage') {
+      void slvkCtrl?.refreshNativeMods();
+      void vodkaSuite?.refreshVise();
+    }
     if (sub === 'runtimes') void vodkaSuite?.refreshRuntimes();
     return;
   }
@@ -1010,8 +1007,8 @@ async function refreshHealthPill(): Promise<void> {
     apply(
       'critical',
       '⛔',
-      !hasGame && !hasVodka ? '게임 원본 및 VODKA 경로가 아직 설정되지 않았어요.' : !hasGame ? '게임 원본 폴더(LARP_GAME_DIR)가 지정되지 않았어요.' : 'VODKA 폴더(vodka.exe)를 찾을 수 없어요.',
-      '경로 설정 →',
+      !hasGame && !hasVodka ? '게임 원본 및 VODKA 경로가 아직 설정되지 않았어요.' : !hasGame ? '게임 원본 폴더가 아직 지정되지 않았어요.' : 'VODKA 폴더(vodka.exe)를 찾을 수 없어요.',
+      '런처 설정 →',
       () => navigateTo('paths')
     );
     return;
@@ -1116,14 +1113,18 @@ function init(): void {
     if (!saveDir) return null;
     return saveDir.replace(/[\\/]7952987A(?:[\\/]saves)?[\\/]?$/i, '');
   };
-  graphicsCtrl = setupGraphics(showToast, askConfirm, resolveEffectiveDataDir);
+  graphicsCtrl = setupGraphics(showToast, askConfirm, resolveEffectiveDataDir, {
+    onVramSummary: (summary) => refreshPreflightStrip(summary),
+    showToastWithAction: (msg, actionLabel, onAction) =>
+      showToast(msg, 'ok', { actionLabel, onAction, durationMs: 6500 }),
+  });
   kbmCtrl = setupKbm({
     getVodkaDir: () => currentStatus?.vodka_dir ?? null,
     showToast,
     askConfirm,
   });
   $('btn-kbm-export').addEventListener('click', async () => {
-    if (!currentStatus?.vodka_dir) { showToast('먼저 경로 설정에서 VODKA 폴더를 지정해 주세요.'); return; }
+    if (!currentStatus?.vodka_dir) { showToast('먼저 런처 설정에서 VODKA 폴더를 지정해 주세요.'); return; }
     const destPath = await save({ title: '키마 설정 내보내기', defaultPath: `SLVK-Keybinds-${formatStamp()}.ini`, filters: [{ name: 'INI 설정 파일', extensions: ['ini'] }] });
     if (!destPath) return;
     try {
@@ -1132,7 +1133,7 @@ function init(): void {
     } catch (e) { showToast(String(e)); }
   });
   $('btn-kbm-import').addEventListener('click', async () => {
-    if (!currentStatus?.vodka_dir) { showToast('먼저 경로 설정에서 VODKA 폴더를 지정해 주세요.'); return; }
+    if (!currentStatus?.vodka_dir) { showToast('먼저 런처 설정에서 VODKA 폴더를 지정해 주세요.'); return; }
     const srcPath = await open({ title: '키마 설정(INI) 가져오기', multiple: false, filters: [{ name: 'INI 설정 파일', extensions: ['ini'] }] });
     if (typeof srcPath !== 'string') return;
     try {
@@ -1161,7 +1162,7 @@ function init(): void {
     getVodkaDir: () => currentStatus?.vodka_dir ?? null,
     getGameDir: () => cachedGameDir,
     getDataDir: resolveEffectiveDataDir,
-    toast: (msg) => showToast(msg),
+    toast: (msg, isError) => showToast(msg, isError ? 'error' : undefined),
     refreshAll: async () => { await refreshStatus(currentStatus?.vodka_dir ?? null); },
   });
 
@@ -1169,6 +1170,7 @@ function init(): void {
   $('btn-install-all').addEventListener('click', async () => {
     if (!currentStatus?.vodka_dir) return;
     const btn = $('btn-install-all') as HTMLButtonElement;
+    const prevLabel = btn.textContent || '코어 일괄 설치';
     btn.disabled = true;
     btn.textContent = '설치하고 있어요...';
     try {
@@ -1176,13 +1178,12 @@ function init(): void {
       await refreshStatus(currentStatus.vodka_dir);
       showToast(res.message);
     } catch (err) {
-      showToast(String(err));
+      showToast(String(err), 'error');
     } finally {
       btn.disabled = false;
+      btn.textContent = prevLabel;
     }
   });
-  document.getElementById('btn-inst-menyoo')?.addEventListener('click', () => void handleInstallSingle('menyoo', $('btn-inst-menyoo') as HTMLButtonElement));
-  document.getElementById('btn-inst-mfg')?.addEventListener('click', () => void handleInstallSingle('mfg', $('btn-inst-mfg') as HTMLButtonElement));
   document.getElementById('btn-ko-menyoo')?.addEventListener('click', () => {
     $('ko-sheet').classList.remove('hidden');
   });
@@ -1228,9 +1229,8 @@ function init(): void {
   // Graphics tab handled by setupGraphics() in src/graphics.ts
 
   // Mods tab
-  document.getElementById('btn-check-core-mods')?.addEventListener('click', () => void handleCheckCoreMods());
   $('btn-add-mod').addEventListener('click', async () => {
-    if (!currentStatus?.vodka_dir) { showToast('먼저 경로 설정에서 VODKA 폴더를 지정해 주세요.'); return; }
+    if (!currentStatus?.vodka_dir) { showToast('먼저 런처 설정에서 VODKA 폴더를 지정해 주세요.'); return; }
     const urlInput = $('mod-url-input') as HTMLInputElement;
     const nameInput = $('mod-name-input') as HTMLInputElement;
     const descInput = $('mod-desc-input') as HTMLInputElement;
@@ -1274,7 +1274,7 @@ function init(): void {
 
   // Korean Update tab
   $('btn-ko-url').addEventListener('click', async () => {
-    if (!currentStatus?.vodka_dir) { showToast('먼저 경로 설정에서 VODKA 폴더를 지정해 주세요.'); return; }
+    if (!currentStatus?.vodka_dir) { showToast('먼저 런처 설정에서 VODKA 폴더를 지정해 주세요.'); return; }
     const url = ($('ko-url-input') as HTMLInputElement).value.trim();
     if (!url) { showToast('Google Drive 공유 링크 또는 직링크를 입력해 주세요.'); return; }
     try {
@@ -1283,7 +1283,7 @@ function init(): void {
     } catch (err) { showToast(String(err)); }
   });
   $('btn-ko-local').addEventListener('click', async () => {
-    if (!currentStatus?.vodka_dir) { showToast('먼저 경로 설정에서 VODKA 폴더를 지정해 주세요.'); return; }
+    if (!currentStatus?.vodka_dir) { showToast('먼저 런처 설정에서 VODKA 폴더를 지정해 주세요.'); return; }
     const file = await open({ title: 'ko-KR.json 선택', multiple: false, filters: [{ name: 'JSON', extensions: ['json'] }] });
     if (typeof file !== 'string') return;
     try {
@@ -1331,6 +1331,10 @@ function init(): void {
       cachedGameDir = saved;
       $('game-path-text').textContent = saved;
       showToast('게임 원본 파일 폴더를 저장했어요!');
+      await refreshStatus(currentStatus?.vodka_dir ?? null);
+      await refreshOnboardingCard();
+      await refreshHealthPill();
+      refreshPreflightStrip();
     } catch (e) { showToast(String(e)); }
   });
   $('btn-open-game').addEventListener('click', async () => {
@@ -1469,11 +1473,75 @@ function init(): void {
 
   // Play / Stop toggle button (게임 시작 ↔ 게임 종료)
   $('btn-launch-official').addEventListener('click', () => {
-    if (!currentStatus?.vodka_dir) { showToast('먼저 경로 설정에서 VODKA 폴더를 지정해 주세요.'); return; }
+    if (!currentStatus?.vodka_dir) { showToast('먼저 런처 설정에서 VODKA 폴더를 지정해 주세요.'); return; }
     void invoke('launch_official_vodka_launcher', { vodkaDir: currentStatus.vodka_dir })
       .then(() => showToast('공식 VODKA 런처를 실행했어요.'))
       .catch((e) => showToast(`실행 실패: ${String(e)}`));
   });
+  // Pre-Flight pill jump buttons & live refresh listeners
+  document.querySelectorAll<HTMLButtonElement>('[data-pf-jump]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const raw = btn.dataset.pfJump || '';
+      const [tab, sub] = raw.split(':');
+      if (tab) navigateTo(tab, sub || undefined);
+    });
+  });
+  window.addEventListener('slvk-preflight-refresh', () => refreshPreflightStrip());
+  window.addEventListener('slvk-settings-changed', () => refreshPreflightStrip());
+
+  // Close <details class="slvk-overflow-menu"> on outside click or menu button pick
+  document.addEventListener('click', (ev) => {
+    const target = ev.target as HTMLElement | null;
+    const pickedItem = target?.closest('.slvk-overflow-panel button');
+    document.querySelectorAll<HTMLDetailsElement>('details.slvk-overflow-menu[open]').forEach((menu) => {
+      if (pickedItem && menu.contains(pickedItem)) {
+        menu.open = false;
+      } else if (!target || !menu.contains(target)) {
+        menu.open = false;
+      }
+    });
+  });
+
+  // Command Palette (Ctrl+K, Ctrl+1..7, Ctrl+F, /, Ctrl+S)
+  setupCommandPalette({
+    navigateTo,
+    focusGfxSetting: (sub, key) => graphicsCtrl?.focusSetting(sub, key),
+    runAction: (actionId) => {
+      if (actionId === 'launch') $('btn-launch').click();
+      else if (actionId === 'prepare-shaders') document.getElementById('btn-prepare-shaders')?.click();
+      else if (actionId === 'check-conflicts') {
+        navigateTo('mods', 'core');
+        document.getElementById('btn-slvk-check-conflicts')?.click();
+      } else if (actionId === 'launch-whitehorse') {
+        navigateTo('mods', 'lucia');
+        document.getElementById('btn-lucia-apply')?.click();
+      } else if (actionId === 'preset-rtx8-dlss5') {
+        navigateTo('graphics');
+        void graphicsCtrl?.applyPresetById('rtx8-dlss5');
+      } else if (actionId === 'cycle-theme') {
+        const order: ThemePref[] = ['system', 'light', 'dark'];
+        const cur = (localStorage.getItem(THEME_KEY) as ThemePref | null) || 'system';
+        const next = order[(order.indexOf(cur) + 1) % order.length];
+        localStorage.setItem(THEME_KEY, next);
+        applyTheme(next);
+        showToast(`테마를 '${next === 'system' ? '시스템' : next === 'light' ? '주간' : '야간'}'(으)로 전환했어요.`);
+      } else if (actionId === 'run-diag') {
+        navigateTo('diag', 'overview');
+      }
+    },
+    onSaveShortcut: () => {
+      if (document.getElementById('panel-graphics')?.classList.contains('active')) {
+        document.getElementById('btn-save-graphics')?.click();
+      } else if (document.getElementById('panel-kbm')?.classList.contains('active')) {
+        const tkActive = document.querySelector('.subpanel[data-subtab-group="kbm"][data-subtab="truekeys"].active');
+        if (tkActive) document.getElementById('btn-tk-save')?.click();
+        else document.getElementById('btn-kbm-save')?.click();
+      }
+    },
+  });
+
+  // [H9] Launch in-flight lock + autoMinimize support
+  let launchInFlight = false;
   $('btn-launch').addEventListener('click', async () => {
     if (vodkaSuite?.isRunning()) {
       const ok = await askConfirm('게임을 종료할까요?', '실행 중인 vodka.exe 프로세스를 종료해요.', '게임 종료');
@@ -1482,16 +1550,33 @@ function init(): void {
         await invoke('stop_vodka');
         await vodkaSuite.pollTelemetry();
         showToast('게임을 종료했어요.');
-      } catch (e) { showToast(String(e)); }
+      } catch (e) { showToast(String(e), 'error'); }
       return;
     }
-    if (!currentStatus?.vodka_dir) { showToast('먼저 경로 설정에서 VODKA 폴더를 지정해 주세요.'); return; }
-    void invoke<number>('launch_vodka_direct', { vodkaDir: currentStatus.vodka_dir })
-      .then((pid) => {
-        showToast(`게임을 시작했어요! (PID ${pid})`);
-        void vodkaSuite?.pollTelemetry();
-      })
-      .catch((e) => showToast(`실행 실패: ${String(e)}`));
+    if (!currentStatus?.vodka_dir) {
+      showToast('먼저 런처 설정에서 VODKA 폴더를 지정해 주세요.', 'warn');
+      return;
+    }
+    if (launchInFlight) return;
+    launchInFlight = true;
+    const btn = $('btn-launch') as HTMLButtonElement;
+    btn.disabled = true;
+    try {
+      const pid = await invoke<number>('launch_vodka_direct', { vodkaDir: currentStatus.vodka_dir });
+      showToast(`게임을 시작했어요! (PID ${pid})`, 'ok');
+      void vodkaSuite?.pollTelemetry();
+      try {
+        const launchCfg = await invoke<Record<string, unknown>>('get_vodka_graphics');
+        if (launchCfg?.autoMinimize !== false) {
+          void getCurrentWindow().minimize();
+        }
+      } catch { /* ignore minimize read failure */ }
+    } catch (e) {
+      showToast(`실행 실패: ${String(e)}`, 'error');
+    } finally {
+      launchInFlight = false;
+      btn.disabled = false;
+    }
   });
 
   // Bootstrap

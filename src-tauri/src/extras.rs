@@ -62,7 +62,7 @@ pub fn load_prefs() -> LauncherPrefs {
     prefs_path()
         .ok()
         .and_then(|p| fs::read_to_string(p).ok())
-        .and_then(|s| serde_json::from_str::<LauncherPrefs>(&s).ok())
+        .and_then(|s| serde_json::from_str::<LauncherPrefs>(s.trim_start_matches('\u{feff}')).ok())
         .unwrap_or_default()
 }
 
@@ -328,18 +328,7 @@ pub fn run_diagnostics(vodka_dir: &str) -> DiagnosticsReport {
 }
 
 pub fn is_vodka_running() -> bool {
-    let mut cmd = Command::new("tasklist");
-    cmd.args(["/FI", "IMAGENAME eq vodka.exe", "/NH"]);
-    #[cfg(target_os = "windows")]
-    {
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        cmd.creation_flags(CREATE_NO_WINDOW);
-    }
-    let Ok(out) = cmd.output() else {
-        return false;
-    };
-    let text = String::from_utf8_lossy(&out.stdout).to_ascii_lowercase();
-    text.contains("vodka.exe")
+    !crate::vodka_direct::find_vodka_pids().is_empty()
 }
 
 pub fn spawn_save_watcher<F>(backup_fn: F)
@@ -354,10 +343,23 @@ where
             if was_running && !running {
                 let prefs = load_prefs();
                 if prefs.auto_backup_on_exit {
+                    let skuza_data = skuza_config_path()
+                        .ok()
+                        .and_then(|p| fs::read_to_string(p).ok())
+                        .and_then(|r| serde_json::from_str::<Value>(r.trim_start_matches('\u{feff}')).ok())
+                        .and_then(|v| {
+                            v.get("paths")
+                                .and_then(|p| p.get("dataDir"))
+                                .and_then(Value::as_str)
+                                .map(str::trim)
+                                .filter(|s| !s.is_empty())
+                                .map(PathBuf::from)
+                        });
                     let save_dir = prefs
                         .save_dir_override
                         .filter(|s| !s.trim().is_empty())
                         .map(PathBuf::from)
+                        .or_else(|| skuza_data.map(|d| d.join("7952987A").join("saves")))
                         .or_else(|| {
                             appdata_dir()
                                 .ok()
@@ -389,7 +391,7 @@ fn prune_old_snapshots(dir: &Path, keep: usize) {
     let meta: std::collections::BTreeMap<String, crate::slvk_tools::SnapshotMeta> =
         fs::read_to_string(dir.join("snapshots-meta.json"))
             .ok()
-            .and_then(|s| serde_json::from_str(&s).ok())
+            .and_then(|s| serde_json::from_str(s.trim_start_matches('\u{feff}')).ok())
             .unwrap_or_default();
     let Ok(entries) = fs::read_dir(dir) else {
         return;

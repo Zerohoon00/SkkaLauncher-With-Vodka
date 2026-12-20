@@ -1,23 +1,23 @@
 # Project State
 
-> Updated: 2026-12-19 | Overwrite in place. Max 5 recent items.
+> Updated: 2026-12-21 | Overwrite in place. Max 5 recent items.
 
 ## Active Task
-- Verifying all-in-one zero-external-setup build on `main` (pure-Rust 7z, built-in Lucia R30.8 studio, 1-click TrueKeys auto-download, 1-click OptiScaler & VODKA online install).
+- Committing & pushing full-stack overhaul (WhiteHorse MOD STUDIO v1.1.0, RTX 3070 DLSS 5 + VRAM-Fit, 48-bug fixes, Linear/Modrinth/Toss UX redesign) to `origin main` for GitHub Actions CI build & local `.exe` deployment.
 
 ## Recent Completed (max 5)
-- `[2026-12-19]` All-in-one zero-external-setup upgrade: added `sevenz-rust = "0.6"` pure-Rust `.7z` extractor, embedded `assets/lucia_r308.zip` with native `lucia.rs` studio (front/side previews, elevated `Run.ps1`, auto `gameDir` switch, stock restore, cleanup), 1-click TrueKeys auto-download on toggle/presets, 1-click OptiScaler online install, and `install_vodka_online`.
-- `[2026-12-19]` (`187ae42`, run `50487593586`) Fixed TrueKeys reset/AMD error (`truekeys.exe --install <game_dir> --vodka`, `game_dir/truekeys.ini` + `vodka = on`, multi-path `bindings.ini` sync), embedded Menyoo `ko-KR.json` with `[ui] language = ko-KR` + 1-click Kerosene/Menyoo Korean buttons, and fixed Lucia `.7z` + MOTW unblock + elevated launch.
-- `[2026-12-19]` (`b18918c`, run `50343822815`) Embedded full Kerosene Korean locale (`assets/kerosene_ko.ini`, 21,290/23,277 strings) mirrored to `ko-KR.ini` + `zh-CN.ini` (`language=zh-CN`) and auto-disabled `vise-menu.asi`/`vise-mnk.asi`.
-- `[2026-12-19]` (`e5ae5e2`) Fixed Vice-Kor-Sub `Ctrl+Alt+E` failure by copying VISE `profiles/` (`1.0.2.1.json`, `natives.1.0.2.1.json`) in `vice_kor_sub.rs`.
-- `[2026-12-19]` (`dfc3c78`) Added one-click hotkey unbind (`해제`), removed `auto` display, renamed unified tab to `편하게 모드 설치`, and added toggle/remove for all 8 built-in mods.
+- `[2026-12-21]` Completed frontend UX overhaul & bug fixes: `src/vram_fit.ts`, `src/command_palette.ts`, `index.html` (all 341 original IDs preserved, 367 total), `src/style.css` (Light/Dark tokens, Container Queries, Modern Web Guidance `<dialog>`/`aria`/reduced-motion), `graphics.ts`, `vodka_suite.ts`, `slvk_overhaul.ts`, `main.ts`. Static check: 196 `invoke()` calls, 0 bad commands/params/imports.
+- `[2026-12-21]` Completed Rust backend overhaul (18 files): deleted embedded `assets/whitehorse_v1.0.19.zip`, rewrote `lucia.rs` (v1.1.0 9-file downloader + Range resume + `whitehorse-progress` + combo switcher) & `profiles.rs` [C2/H7], patched 16 `.rs` files, added `get_vram_observed` & `slvk-close-requested`.
+- `[2026-12-21]` Applied Pareto RTX 3070 8GB + DLSS 5 + XeFG configs (`launcher-config.json`, `settings.ini`, `OptiScaler.ini`, `dlssg_sm86.ini`, `RTXMFG-Universal.json`, `RTX40MFG-UI.ini`, `RTX3070-8GB-DLSS5-FHD.ini`, `bindings.ini`; backed up to `*.pre-deepopt.bak`).
+- `[2026-12-21]` Installed WhiteHorse MOD STUDIO v1.1.0 (9 files ~171 MB) into `01_MyBuild/VODKA_v0.6.0/tools/WhitehorseStudio/`, migrated `tools/orig_game_dir.txt`, updated `.slvk_mod_registry.json`.
+- `[2026-12-20]` Previous release `d1655ad` (CI `50515353486`, SHA-256 `1b67f71d...`) deployed locally.
 
 ## Known Constraints / Gotchas
-- **No local cargo**: Never run `cargo` locally (low disk). Push & verify via GitHub Actions (`gh run watch`). `src-tauri/target/` must stay absent.
-- **TrueKeys game-dir hook**: TrueKeys loads from `game_dir` via `amd_fidelityfx_loader_xbox.dll` proxy and reads `game_dir/truekeys.ini` (`vodka = on`), NOT `vodka_dir/truekeys.dll`.
-- **Menyoo DX12 language section**: Upstream reads `language` strictly under `[ui]`, `[settings]`, or root (never EOF/`[world]`).
-- **Kerosene locale table**: `Kerosene.asi` hardcodes supported locale codes (`zh-CN`, etc., no `ko-KR`); SLVK writes Korean to both `locales/ko-KR.ini` and `locales/zh-CN.ini` with `language=zh-CN`.
-- **Lucia R30.8**: Runs `Run.ps1` elevated via UTF-8 BOM temp script; requires game/VODKA closed and ~8GB free NTFS space on game drive.
+- **No local cargo**: Never run `cargo` or `npm run tauri` locally (disk protection). Verify solely via `git push origin main` → GitHub Actions (`gh run watch --exit-status`).
+- **WhiteHorse v1.1.0**: Replaces v1.0.19 embedded zip with on-demand 9-file downloader to `tools/WhitehorseStudio/`; requires >=9 GB NTFS free space & UAC; incompatible with legacy `Mods/Lucia_*`. Keep existing `Mods/Whitehorse_v1_0_19_100_Full` until user patches via Studio.
+- **Ampere DLSS 5 / XeFG**: Keep `OptiScaler/plugins/MFGUnlocker.asi` enabled (`LoadAsiPlugins=true`) with `useMfgUnlocker=false` + `xemfgStandalone=0`; use `Preset=26` (SM86 INT8) + `dlssInt8="m-int8"` + `reflex=off` + `ToggleKey=0x77` (`F8`).
+- **DOM IDs**: Never remove existing `id` attributes in `index.html`; fold secondary controls into `<details class="slvk-overflow-menu">`.
+- **Untracked scratch files**: Never commit local release/scratch artifacts in repo root (`*.png`, `DC_PATCH_NOTES.html`, `SHA256SUMS.txt`, `kerosene_ko-KR.json`, `*.rar`, `truekeys 갤산 binding.txt`, `*.exe`).
 
 ## Next Action
-- Confirm green Windows CI build, download updated `SkkaLauncher-With-Vodka.exe`, then collect in-game feedback or wire Vodka 0.7.7 shareable profiles UI (`profiles.rs`).
+- Trim spaces in `dlssg_sm86.ini`, push `index.html src src-tauri docs` to `main`, watch CI green, deploy `SkkaLauncher-With-Vodka-Windows` artifact & verify SHA-256 + user build configs.

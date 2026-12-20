@@ -114,7 +114,7 @@ fn load_mods() -> Result<Vec<ManagedMod>> {
     if content.trim().is_empty() {
         return Ok(Vec::new());
     }
-    let mods: Vec<ManagedMod> = serde_json::from_str(&content)
+    let mods: Vec<ManagedMod> = serde_json::from_str(content.trim_start_matches('\u{feff}'))
         .with_context(|| format!("mods.json 파싱 실패: {}", path.display()))?;
     Ok(mods)
 }
@@ -787,19 +787,38 @@ pub fn scan_existing_mods(vodka_dir: &str) -> Result<Vec<DetectedMod>> {
 }
 
 pub fn toggle_detected_mod(vodka_dir: &str, rel_path: &str, enable: bool) -> Result<String> {
+    let rel = Path::new(rel_path.trim());
+    if rel.is_absolute()
+        || rel.components().any(|c| matches!(c, std::path::Component::ParentDir | std::path::Component::Prefix(_)))
+    {
+        bail!("허용되지 않는 모드 경로입니다: {rel_path}");
+    }
     let root = Path::new(vodka_dir.trim());
-    let src = root.join(rel_path);
+    let canon_root = root.canonicalize().with_context(|| format!("VODKA 폴더 확인 실패: {}", root.display()))?;
+    let src = root.join(rel);
     if !src.is_file() {
         bail!("대상 파일을 찾을 수 없습니다: {rel_path}");
     }
+    let canon_src = src.canonicalize().with_context(|| format!("대상 경로 확인 실패: {rel_path}"))?;
+    if !canon_src.starts_with(&canon_root) {
+        bail!("VODKA 폴더 외부 경로는 변경할 수 없습니다: {rel_path}");
+    }
+    let rel_str = rel_path.trim();
     let dst = if enable {
-        let s = rel_path.trim_end_matches(".disabled");
+        let s = rel_str.trim_end_matches(".disabled");
         root.join(s)
-    } else if !rel_path.ends_with(".disabled") {
-        root.join(format!("{rel_path}.disabled"))
+    } else if !rel_str.ends_with(".disabled") {
+        root.join(format!("{rel_str}.disabled"))
     } else {
         src.clone()
     };
+    if let Some(parent) = dst.parent() {
+        if let Ok(canon_parent) = parent.canonicalize() {
+            if !canon_parent.starts_with(&canon_root) {
+                bail!("대상 경로가 VODKA 폴더 외부입니다: {rel_path}");
+            }
+        }
+    }
     if src != dst {
         fs::rename(&src, &dst).with_context(|| format!("상태 변경 실패: {rel_path}"))?;
     }

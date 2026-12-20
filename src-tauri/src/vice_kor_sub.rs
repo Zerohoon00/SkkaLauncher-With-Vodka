@@ -208,7 +208,10 @@ pub fn install_vise_from_zip(
         if entry.is_dir() {
             continue;
         }
-        let raw_name = entry.name().replace('\\', "/");
+        let Some(safe_rel) = entry.enclosed_name().map(|p| p.to_path_buf()) else {
+            continue;
+        };
+        let raw_name = safe_rel.to_string_lossy().replace('\\', "/");
         // Skip ViceSubNative payload if bundled inside VISE so we don't clobber Korean sub
         if raw_name.to_ascii_lowercase().contains("vicesubnative") {
             continue;
@@ -337,14 +340,18 @@ pub fn install_from_zip(
         if entry.is_dir() {
             continue;
         }
-        let norm = entry.name().replace('\\', "/");
+        let Some(safe_rel) = entry.enclosed_name().map(|p| p.to_path_buf()) else {
+            continue;
+        };
+        let norm = safe_rel.to_string_lossy().replace('\\', "/");
         let lower = norm.to_ascii_lowercase();
 
-        // Only extract files under `plugin/` (ViceSubNative.asi and ViceSubNative/*)
-        let Some((_, after_plugin)) = norm
-            .split_once("/plugin/")
-            .or_else(|| norm.strip_prefix("plugin/").map(|r| ("", r)))
-        else {
+        // Case-insensitive match under `plugin/` (ViceSubNative.asi and ViceSubNative/*)
+        let after_plugin = if let Some(idx) = lower.find("/plugin/") {
+            &norm[idx + "/plugin/".len()..]
+        } else if lower.starts_with("plugin/") {
+            &norm["plugin/".len()..]
+        } else {
             continue;
         };
 
@@ -367,6 +374,11 @@ pub fn install_from_zip(
                 continue;
             }
             let dst = data_dir.join(sub_rel);
+            let is_user_data = sub_rel.eq_ignore_ascii_case("settings.ini")
+                || sub_rel.eq_ignore_ascii_case("lyrics.tsv");
+            if is_user_data && dst.is_file() {
+                continue;
+            }
             if let Some(parent) = dst.parent() {
                 fs::create_dir_all(parent)?;
             }
@@ -491,9 +503,10 @@ fn parse_ini_sections(raw: &str) -> BTreeMap<String, BTreeMap<String, String>> {
             sec = t[1..t.len() - 1].trim().to_string();
             map.entry(sec.clone()).or_default();
         } else if let Some((k, v)) = t.split_once('=') {
+            let clean_v = v.split([';', '#']).next().unwrap_or("").trim();
             map.entry(sec.clone())
                 .or_default()
-                .insert(k.trim().to_string(), v.trim().to_string());
+                .insert(k.trim().to_string(), clean_v.to_string());
         }
     }
     map

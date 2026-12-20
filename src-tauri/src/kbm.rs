@@ -103,7 +103,14 @@ pub fn resolve_bindings_path(
     vodka_dir: &Path,
 ) -> PathBuf {
     if let Some(override_path) = bindings_override.map(str::trim).filter(|s| !s.is_empty()) {
-        return PathBuf::from(override_path);
+        let p = PathBuf::from(override_path);
+        let is_tk = p
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| n.eq_ignore_ascii_case("truekeys.ini"));
+        if !is_tk {
+            return p;
+        }
     }
 
     if let Some(dir) = game_dir.map(str::trim).filter(|s| !s.is_empty()) {
@@ -364,19 +371,23 @@ fn apply_key_binding(b: &mut KbmBindings, key: &str, val: &str) {
     let binds: Vec<String> = val
         .split(',')
         .map(str::trim)
-        .filter(|s| !s.is_empty())
+        .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("none"))
         .map(ToString::to_string)
         .collect();
     b.keys.insert(canonical_key_name(key), binds);
 }
 
 fn format_key_list(binds: &[String]) -> String {
-    binds
+    let cleaned: Vec<&str> = binds
         .iter()
         .map(|s| s.trim())
-        .filter(|s| !s.is_empty())
-        .collect::<Vec<_>>()
-        .join(",")
+        .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("none"))
+        .collect();
+    if cleaned.is_empty() {
+        "none".to_string()
+    } else {
+        cleaned.join(",")
+    }
 }
 
 #[cfg(test)]

@@ -74,12 +74,12 @@ fn save_vodka_config_json(path: &Path, val: &Value) -> Result<()> {
 fn sanitize_profile_name(name: &str) -> Result<String> {
     let trimmed = name.trim();
     if trimmed.is_empty() || trimmed.chars().count() > 40 {
-        bail!("프로파일 이름은 1~40자여야 합니다.");
+        bail!("프로파일 이름은 1~40자여야 해요.");
     }
     if trimmed.chars().any(char::is_control)
         || trimmed.contains(['/', '\\', ':', '*', '?', '"', '<', '>', '|'])
     {
-        bail!("프로파일 이름에 사용할 수 없는 문자가 포함되어 있습니다.");
+        bail!("프로파일 이름에 사용할 수 없는 문자가 포함되어 있어요.");
     }
     Ok(trimmed.to_string())
 }
@@ -147,12 +147,19 @@ pub fn list_profiles() -> Result<ProfilesState> {
     })
 }
 
+/// Invariant: ALL non-Default profiles remain stored inside `cfg.profiles` at all times.
 pub fn save_current_as_profile(name: &str, data_dir: &Path) -> Result<ProfilesState> {
     let clean = sanitize_profile_name(name)?;
     if clean.eq_ignore_ascii_case("Default") {
-        bail!("Default 이름은 예약되어 있어 새 프로파일로 저장할 수 없습니다.");
+        bail!("Default 이름은 예약되어 있어 새 프로파일로 저장할 수 없어요.");
     }
     let (path, mut cfg) = load_vodka_config_json()?;
+    let current_active = cfg
+        .get("activeProfile")
+        .or_else(|| cfg.get("active_profile"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("Default")
+        .to_string();
     let launch = portable_launch(cfg.get("launch").unwrap_or(&json!({})));
     let settings = read_current_settings_map(data_dir);
 
@@ -165,6 +172,18 @@ pub fn save_current_as_profile(name: &str, data_dir: &Path) -> Result<ProfilesSt
         .as_object_mut()
         .context("profiles 필드가 객체가 아닙니다.")?;
     profiles.remove("Default");
+
+    // Preserve previous active non-Default profile before switching activeProfile to `clean`
+    if !current_active.eq_ignore_ascii_case("Default") && !current_active.eq_ignore_ascii_case(&clean) {
+        profiles.insert(
+            current_active,
+            json!({
+                "launch": launch.clone(),
+                "settings": settings.clone(),
+            }),
+        );
+    }
+
     profiles.insert(
         clean.clone(),
         json!({
@@ -200,8 +219,8 @@ pub fn switch_profile(name: &str, data_dir: &Path) -> Result<ProfilesState> {
         .context("profiles 필드가 객체가 아닙니다.")?;
     profiles.remove("Default");
 
-    // Save current active non-Default profile snapshot before switching
-    if !current_active.eq_ignore_ascii_case("Default") {
+    // Save current active non-Default profile snapshot before switching to a different profile
+    if !current_active.eq_ignore_ascii_case("Default") && current_active != clean {
         profiles.insert(
             current_active,
             json!({
@@ -213,18 +232,19 @@ pub fn switch_profile(name: &str, data_dir: &Path) -> Result<ProfilesState> {
 
     let ini = data_dir.join("7952987A").join("settings.ini");
     if clean.eq_ignore_ascii_case("Default") {
-        // Restore defaults while preserving local/DLC keys and clearing managed settings.ini overrides
         let merged = merge_launch_preserving_local(&current_launch, &json!({}));
         obj.insert("launch".into(), merged);
         obj.insert("activeProfile".into(), Value::String("Default".into()));
         if ini.is_file() {
             settings_ini::apply_profile_settings(&ini, &BTreeMap::new())?;
         }
-    } else if let Some(target) = profiles.remove(&clean) {
-        if let Some(target_launch) = target.get("launch") {
-            let merged = merge_launch_preserving_local(&current_launch, target_launch);
-            obj.insert("launch".into(), merged);
-        }
+    } else if let Some(target) = profiles.get(&clean).cloned() {
+        // Keep target in `profiles` (non-destructive switch!)
+        let merged = merge_launch_preserving_local(
+            &current_launch,
+            target.get("launch").unwrap_or(&json!({})),
+        );
+        obj.insert("launch".into(), merged);
         let mut map = BTreeMap::new();
         if let Some(target_settings) = target.get("settings").and_then(|v| v.as_object()) {
             for (k, v) in target_settings {
@@ -238,7 +258,7 @@ pub fn switch_profile(name: &str, data_dir: &Path) -> Result<ProfilesState> {
         }
         obj.insert("activeProfile".into(), Value::String(clean));
     } else {
-        bail!("'{}' 프로파일을 찾을 수 없습니다.", clean);
+        bail!("'{}' 프로파일을 찾을 수 없어요.", clean);
     }
 
     save_vodka_config_json(&path, &cfg)?;
@@ -249,10 +269,10 @@ pub fn rename_profile(old_name: &str, new_name: &str) -> Result<ProfilesState> {
     let old_clean = sanitize_profile_name(old_name)?;
     let new_clean = sanitize_profile_name(new_name)?;
     if old_clean.eq_ignore_ascii_case("Default") {
-        bail!("Default 프로파일의 이름은 변경할 수 없습니다.");
+        bail!("Default 프로파일의 이름은 변경할 수 없어요.");
     }
     if new_clean.eq_ignore_ascii_case("Default") {
-        bail!("Default 이름은 사용할 수 없습니다.");
+        bail!("Default 이름은 사용할 수 없어요.");
     }
     let (path, mut cfg) = load_vodka_config_json()?;
     let active = cfg
@@ -261,6 +281,7 @@ pub fn rename_profile(old_name: &str, new_name: &str) -> Result<ProfilesState> {
         .and_then(|v| v.as_str())
         .unwrap_or("Default")
         .to_string();
+    let current_launch = cfg.get("launch").cloned().unwrap_or_else(|| json!({}));
     let obj = cfg
         .as_object_mut()
         .context("VODKA launcher-config.json 루트가 객체가 아닙니다.")?;
@@ -273,14 +294,19 @@ pub fn rename_profile(old_name: &str, new_name: &str) -> Result<ProfilesState> {
         && (profiles.keys().any(|k| k.eq_ignore_ascii_case(&new_clean))
             || active.eq_ignore_ascii_case(&new_clean))
     {
-        bail!("이미 '{}' 프로파일이 존재합니다.", new_clean);
+        bail!("이미 '{}' 프로파일이 존재해요.", new_clean);
     }
     if active == old_clean {
+        // Remove old key from map as well so no ghost duplicate remains
+        let entry = profiles
+            .remove(&old_clean)
+            .unwrap_or_else(|| json!({ "launch": portable_launch(&current_launch), "settings": {} }));
+        profiles.insert(new_clean.clone(), entry);
         obj.insert("activeProfile".into(), Value::String(new_clean));
     } else {
         let entry = profiles
             .remove(&old_clean)
-            .with_context(|| format!("'{}' 프로파일을 찾을 수 없습니다.", old_clean))?;
+            .with_context(|| format!("'{}' 프로파일을 찾을 수 없어요.", old_clean))?;
         profiles.insert(new_clean, entry);
     }
     save_vodka_config_json(&path, &cfg)?;
@@ -290,7 +316,7 @@ pub fn rename_profile(old_name: &str, new_name: &str) -> Result<ProfilesState> {
 pub fn delete_profile(name: &str, data_dir: &Path) -> Result<ProfilesState> {
     let clean = sanitize_profile_name(name)?;
     if clean.eq_ignore_ascii_case("Default") {
-        bail!("Default 프로파일은 삭제할 수 없습니다.");
+        bail!("Default 프로파일은 삭제할 수 없어요.");
     }
     let (path, mut cfg) = load_vodka_config_json()?;
     let was_active = cfg
@@ -336,9 +362,7 @@ pub fn export_profile(name: &str, dest_path: &Path, data_dir: &Path) -> Result<S
         .and_then(|v| v.as_str())
         .unwrap_or("Default");
 
-    let (launch, settings) = if clean.eq_ignore_ascii_case("Default") {
-        (json!({}), BTreeMap::new())
-    } else if active == clean {
+    let (launch, settings) = if clean.eq_ignore_ascii_case("Default") || active == clean {
         (
             portable_launch(cfg.get("launch").unwrap_or(&json!({}))),
             read_current_settings_map(data_dir),
@@ -361,7 +385,7 @@ pub fn export_profile(name: &str, dest_path: &Path, data_dir: &Path) -> Result<S
             s_map,
         )
     } else {
-        bail!("'{}' 프로파일을 찾을 수 없습니다.", clean);
+        bail!("'{}' 프로파일을 찾을 수 없어요.", clean);
     };
 
     let exported = ExportedProfile {
@@ -371,7 +395,7 @@ pub fn export_profile(name: &str, dest_path: &Path, data_dir: &Path) -> Result<S
     };
     fs::write(dest_path, format!("{}\n", serde_json::to_string_pretty(&exported)?))
         .with_context(|| format!("프로파일 내보내기 실패: {}", dest_path.display()))?;
-    Ok(format!("'{}' 프로파일을 내보냈습니다.", clean))
+    Ok(format!("'{}' 프로파일을 내보냈어요.", clean))
 }
 
 pub fn import_profile(src_path: &Path, data_dir: &Path) -> Result<ProfilesState> {
@@ -395,6 +419,14 @@ pub fn import_profile(src_path: &Path, data_dir: &Path) -> Result<ProfilesState>
         clean
     };
     let (path, mut cfg) = load_vodka_config_json()?;
+    let current_active = cfg
+        .get("activeProfile")
+        .or_else(|| cfg.get("active_profile"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("Default")
+        .to_string();
+    let current_launch = cfg.get("launch").cloned().unwrap_or_else(|| json!({}));
+
     let obj = cfg
         .as_object_mut()
         .context("VODKA launcher-config.json 루트가 객체가 아닙니다.")?;
@@ -403,13 +435,36 @@ pub fn import_profile(src_path: &Path, data_dir: &Path) -> Result<ProfilesState>
         .or_insert_with(|| Value::Object(Map::new()))
         .as_object_mut()
         .context("profiles 필드가 객체가 아닙니다.")?;
+
+    // Preserve previous active profile only if importing under a different name
+    if !current_active.eq_ignore_ascii_case("Default") && current_active != target_name {
+        profiles.insert(
+            current_active,
+            json!({
+                "launch": portable_launch(&current_launch),
+                "settings": read_current_settings_map(data_dir),
+            }),
+        );
+    }
+
+    let imported_launch = portable_launch(&imported.launch);
     profiles.insert(
         target_name.clone(),
         json!({
-            "launch": portable_launch(&imported.launch),
-            "settings": imported.settings,
+            "launch": imported_launch.clone(),
+            "settings": imported.settings.clone(),
         }),
     );
+
+    // Apply imported snapshot directly so re-importing the active profile never gets clobbered
+    let merged = merge_launch_preserving_local(&current_launch, &imported_launch);
+    obj.insert("launch".into(), merged);
+    obj.insert("activeProfile".into(), Value::String(target_name));
+    let ini = data_dir.join("7952987A").join("settings.ini");
+    if ini.is_file() || !imported.settings.is_empty() {
+        settings_ini::apply_profile_settings(&ini, &imported.settings)?;
+    }
+
     save_vodka_config_json(&path, &cfg)?;
-    switch_profile(&target_name, data_dir)
+    list_profiles()
 }

@@ -98,12 +98,15 @@ pub fn is_xemfg_standalone_enabled(vodka_dir: &Path) -> bool {
     let Ok(raw) = fs::read_to_string(path) else {
         return false;
     };
-    let Ok(val) = serde_json::from_str::<Value>(&raw) else {
+    let Ok(val) = serde_json::from_str::<Value>(raw.trim_start_matches('\u{feff}')) else {
         return false;
     };
-    val.get("xemfgStandalone")
-        .and_then(Value::as_bool)
-        .unwrap_or(false)
+    match val.get("xemfgStandalone") {
+        Some(Value::Bool(b)) => *b,
+        Some(Value::Number(n)) => n.as_i64().unwrap_or(0) != 0,
+        Some(Value::String(s)) => matches!(s.trim().to_ascii_lowercase().as_str(), "1" | "true" | "on"),
+        _ => false,
+    }
 }
 
 pub fn has_mfg_unlocker_dll(vodka_dir: &Path) -> bool {
@@ -210,7 +213,7 @@ fn normalize_config(mut cfg: MfgRuntimeConfig, vodka_dir: &Path) -> MfgRuntimeCo
 fn read_json_object(path: &Path) -> Map<String, Value> {
     fs::read_to_string(path)
         .ok()
-        .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
+        .and_then(|raw| serde_json::from_str::<Value>(raw.trim_start_matches('\u{feff}')).ok())
         .and_then(|val| match val {
             Value::Object(map) => Some(map),
             _ => None,
@@ -223,7 +226,7 @@ pub fn get_config(vodka_dir: &Path) -> Result<MfgRuntimeConfig, String> {
     let parsed: MfgRuntimeConfig = if path.is_file() {
         let raw = fs::read_to_string(&path)
             .map_err(|e| format!("{} 읽기 실패: {e}", path.display()))?;
-        serde_json::from_str(&raw).unwrap_or_default()
+        serde_json::from_str(raw.trim_start_matches('\u{feff}')).unwrap_or_default()
     } else {
         MfgRuntimeConfig::default()
     };

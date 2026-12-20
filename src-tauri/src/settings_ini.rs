@@ -243,7 +243,8 @@ pub fn save_settings_ini(path: &Path, values: &BTreeMap<String, String>) -> Resu
 fn is_managed_setting_key(key: &str) -> bool {
     matches!(
         key.to_ascii_lowercase().as_str(),
-        "display_mode"
+        "resolution"
+            | "display_mode"
             | "hdr"
             | "hdr_peak_brightness"
             | "hdr_black_level"

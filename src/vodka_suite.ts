@@ -43,6 +43,10 @@ export interface VodkaSuiteCtx {
   refreshStatus: () => Promise<void>;
 }
 
+function escHtml(s: string): string {
+  return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
+
 function fmtBytes(bytes: number): string {
   if (bytes <= 0) return "0 KB";
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
@@ -116,7 +120,16 @@ export function setupVodkaSuite(ctx: VodkaSuiteCtx) {
     }
   };
   void pollTelemetry();
-  window.setInterval(() => { void pollTelemetry(); }, 1000);
+  window.setInterval(() => {
+    if (document.hidden) return;
+    void pollTelemetry();
+  }, 1000);
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) {
+      void pollTelemetry();
+      void checkExternalIniSync();
+    }
+  });
   window.addEventListener("focus", () => { void checkExternalIniSync(); });
 
   // Quick Home Controls (2-row Upscaler & FG + Dynamic Render Resolution + GPU-aware FG Limits)
@@ -129,18 +142,24 @@ export function setupVodkaSuite(ctx: VodkaSuiteCtx) {
     "ultra performance": { label: "초고성능", scale: 1 / 3 },
   };
 
+  const normalizeDefaultToken = (raw?: string | null): string => {
+    const v = (raw || "default").trim().toLowerCase();
+    return !v || v === "auto" ? "default" : v;
+  };
+
   const normalizeUpscalerMode = (raw?: string | null): string => {
-    const v = (raw || "auto").trim().toLowerCase().replace(/[_-]+/g, " ");
+    const v = (raw || "default").trim().toLowerCase().replace(/[_-]+/g, " ");
+    if (v === "auto" || v === "default" || !v) return "default";
     if (v === "ultra quality") return "ultra quality";
     if (v === "ultra performance") return "ultra performance";
-    if (v in UPSCALER_SCALES || v === "auto") return v;
-    return "auto";
+    if (v in UPSCALER_SCALES) return v;
+    return "default";
   };
 
   let cachedGpuName: string | null = null;
   let cachedUseMfgUnlocker = false;
   let currentFgEnabled = false;
-  let currentFgModel = "auto";
+  let currentFgModel = "default";
   let currentFgMult = "2x";
 
   const ensureGpuName = async (): Promise<string> => {
@@ -173,8 +192,8 @@ export function setupVodkaSuite(ctx: VodkaSuiteCtx) {
     if (!modeSel) return;
     const { width, height } = getOutputResolution();
     for (const opt of Array.from(modeSel.options)) {
-      if (opt.value === "auto") {
-        opt.textContent = "자동";
+      if (opt.value === "default" || opt.value === "auto") {
+        opt.textContent = "기본";
         continue;
       }
       const spec = UPSCALER_SCALES[opt.value];
@@ -509,6 +528,16 @@ export function setupVodkaSuite(ctx: VodkaSuiteCtx) {
   };
 
   const loadHomeControls = async () => {
+    // [C1] Reset defaults first so switching back to Default clears stale values
+    setSegActive("home-console-seg", "series-x");
+    const rReset = el("home-resolution") as HTMLSelectElement | null;
+    if (rReset) rReset.value = "default";
+    setSegActive("home-hide-pipeline-seg", "false");
+    setSegActive("home-upscaler-seg", "default");
+    const umReset = el("home-upscaler-mode") as HTMLSelectElement | null;
+    if (umReset) umReset.value = "default";
+    setSegActive("home-fps-seg", "default");
+
     let launchRes = "";
     try {
       const launch = await invoke<Record<string, unknown>>("get_vodka_graphics");
@@ -519,7 +548,12 @@ export function setupVodkaSuite(ctx: VodkaSuiteCtx) {
         r.value = launch.resolution;
       }
       setSegActive("home-hide-pipeline-seg", Boolean(launch.hidePipelineBanner) ? "true" : "false");
-      cachedUseMfgUnlocker = launch.useMfgUnlocker === true;
+      // [H8] Default is enabled unless explicitly set to false
+      cachedUseMfgUnlocker = launch.useMfgUnlocker !== false;
+      const shaderSel = el("home-shader-mode") as HTMLSelectElement | null;
+      if (shaderSel && typeof launch.prepareMode === "string" && ["fast", "balanced", "full"].includes(launch.prepareMode)) {
+        shaderSel.value = launch.prepareMode;
+      }
     } catch { /* ignore */ }
     try {
       const opts = await invoke<{ key: string; value: string }[]>("get_settings_ini");
@@ -529,7 +563,7 @@ export function setupVodkaSuite(ctx: VodkaSuiteCtx) {
       if (r && iniRes && iniRes !== "default" && (!launchRes || launchRes === "default")) {
         r.value = iniRes;
       }
-      const upscalerVal = (map.get("upscaler") || "auto").toLowerCase();
+      const upscalerVal = normalizeDefaultToken(map.get("upscaler"));
       setSegActive("home-upscaler-seg", upscalerVal);
       updateUpscalerModeEnabled(upscalerVal);
       const um = el("home-upscaler-mode") as HTMLSelectElement | null;
@@ -538,11 +572,11 @@ export function setupVodkaSuite(ctx: VodkaSuiteCtx) {
       const fgRaw = (map.get("frame_generation") || "off").toLowerCase();
       currentFgEnabled = fgRaw !== "off" && fgRaw !== "0" && fgRaw !== "false" && fgRaw !== "default";
       currentFgMult = ["2x", "3x", "4x"].includes(fgRaw) ? fgRaw : "2x";
-      currentFgModel = (map.get("frame_generator") || map.get("frame_generation_provider") || "auto").toLowerCase();
+      currentFgModel = normalizeDefaultToken(map.get("frame_generator") || map.get("frame_generation_provider"));
       await loadMfgRuntimeConfig();
       await syncFgUi(false);
 
-      setSegActive("home-fps-seg", (map.get("frame_rate") || "auto").toLowerCase());
+      setSegActive("home-fps-seg", normalizeDefaultToken(map.get("frame_rate")));
     } catch { /* ignore */ }
     updateUpscalerModeLabels();
     void refreshIniMtimeBaseline();
@@ -621,7 +655,7 @@ export function setupVodkaSuite(ctx: VodkaSuiteCtx) {
         mfgRuntimeCfg.xemfgFrames = multNum;
         syncMfgAdvancedUi();
         void persistMfgConfig(false);
-      } else if (currentFgModel.toLowerCase() === "dlss" || currentFgModel.toLowerCase() === "auto") {
+      } else if (currentFgModel.toLowerCase() === "dlss" || currentFgModel.toLowerCase() === "default") {
         mfgRuntimeCfg.multiplier = multNum;
         syncMfgAdvancedUi();
         void persistMfgConfig(false);
@@ -675,9 +709,9 @@ export function setupVodkaSuite(ctx: VodkaSuiteCtx) {
     const activeFpsBtn = document.querySelector<HTMLElement>("#home-fps-seg .home-seg-btn.active");
     const cap = activeFpsBtn?.dataset.val ?? "";
     if (["20", "30", "40", "60"].includes(cap)) {
-      setSegActive("home-fps-seg", "auto");
-      await saveHomeIniPatch("frame_rate", "auto", true);
-      ctx.showToast("목표 FPS가 60을 넘을 수 있도록 게임 FPS 제한을 '자동(무제한)'으로 해제했어요.");
+      setSegActive("home-fps-seg", "default");
+      await saveHomeIniPatch("frame_rate", "default", true);
+      ctx.showToast("목표 FPS가 60을 넘을 수 있도록 게임 FPS 제한을 '제한 없음(default)'으로 해제했어요.");
     }
   };
 
@@ -765,9 +799,15 @@ export function setupVodkaSuite(ctx: VodkaSuiteCtx) {
       void loadHomeControls();
     }
   });
+  el("home-shader-mode")?.addEventListener("change", (ev) => {
+    const mode = (ev.target as HTMLSelectElement).value || "full";
+    const gfxSel = el("gfx-prepareMode") as HTMLSelectElement | null;
+    if (gfxSel) gfxSel.value = mode;
+    void saveHomeLaunchPatch({ prepareMode: mode }, true);
+  });
   el("btn-prepare-shaders")?.addEventListener("click", async () => {
     const dir = ctx.getVodkaDir();
-    if (!dir) { ctx.showToast("먼저 경로 설정에서 VODKA 폴더를 지정해 주세요."); return; }
+    if (!dir) { ctx.showToast("먼저 런처 설정에서 VODKA 폴더를 지정해 주세요."); return; }
     const mode = (el("home-shader-mode") as HTMLSelectElement | null)?.value || "full";
     try {
       const pid = await invoke<number>("prepare_shaders", { vodkaDir: dir, mode });
@@ -799,7 +839,7 @@ export function setupVodkaSuite(ctx: VodkaSuiteCtx) {
   }
   el("btn-apply-nvprofile")?.addEventListener("click", async () => {
     const dir = ctx.getVodkaDir();
-    if (!dir) { ctx.showToast("먼저 경로 설정에서 VODKA 폴더를 지정해 주세요."); return; }
+    if (!dir) { ctx.showToast("먼저 런처 설정에서 VODKA 폴더를 지정해 주세요."); return; }
     const btn = el("btn-apply-nvprofile") as HTMLButtonElement | null;
     if (btn) { btn.disabled = true; btn.textContent = "적용 중..."; }
     try {
@@ -829,7 +869,7 @@ export function setupVodkaSuite(ctx: VodkaSuiteCtx) {
     if (!list) return;
     list.innerHTML = '<div class="empty-state">PC 설정을 점검하고 있어요...</div>';
     try {
-      const items = await invoke<PcCheckItem[]>("run_pc_check", { vodkaDir: ctx.getVodkaDir() });
+      const items = await invoke<PcCheckItem[]>("run_pc_check", { vodkaDir: ctx.getVodkaDir() ?? "" });
       list.innerHTML = "";
       for (const item of items) {
         const row = document.createElement("div");
@@ -855,7 +895,7 @@ export function setupVodkaSuite(ctx: VodkaSuiteCtx) {
           fixBtn.textContent = fixLabel;
           fixBtn.addEventListener("click", async () => {
             const dir = ctx.getVodkaDir();
-            if (!dir) { ctx.showToast("먼저 경로 설정에서 VODKA 폴더를 지정해 주세요."); return; }
+            if (!dir) { ctx.showToast("먼저 런처 설정에서 VODKA 폴더를 지정해 주세요."); return; }
             const ok = await ctx.askConfirm(
               `${fixLabel}을(를) 진행할까요?`,
               `"${item.label}" 항목을 자동으로 수정해요. 관리자 권한(UAC) 창이 뜰 수 있어요.`,
@@ -883,7 +923,7 @@ export function setupVodkaSuite(ctx: VodkaSuiteCtx) {
         list.appendChild(row);
       }
     } catch (e) {
-      list.innerHTML = `<div class="empty-state">점검 실패: ${String(e)}</div>`;
+      list.innerHTML = `<div class="empty-state">점검 실패: ${escHtml(String(e))}</div>`;
     }
   };
   el("btn-run-pccheck")?.addEventListener("click", () => void runPcCheck());
@@ -894,7 +934,7 @@ export function setupVodkaSuite(ctx: VodkaSuiteCtx) {
     const wrap = el("runtime-list");
     if (!wrap) return;
     if (!dir) {
-      wrap.innerHTML = '<div class="empty-state">먼저 경로 설정에서 VODKA 폴더를 지정해 주세요.</div>';
+      wrap.innerHTML = '<div class="empty-state">먼저 런처 설정에서 VODKA 폴더를 지정해 주세요.</div>';
       return;
     }
     try {
@@ -993,7 +1033,7 @@ export function setupVodkaSuite(ctx: VodkaSuiteCtx) {
 
   el("btn-check-vodka-upd")?.addEventListener("click", async () => {
     const dir = ctx.getVodkaDir();
-    if (!dir) { ctx.showToast("먼저 경로 설정에서 VODKA 폴더를 지정해 주세요."); return; }
+    if (!dir) { ctx.showToast("먼저 런처 설정에서 VODKA 폴더를 지정해 주세요."); return; }
     const btn = el("btn-check-vodka-upd") as HTMLButtonElement | null;
     if (btn) { btn.disabled = true; btn.textContent = "확인 중..."; }
     try {
@@ -1332,7 +1372,7 @@ export function setupVodkaSuite(ctx: VodkaSuiteCtx) {
         list.appendChild(row);
       }
     } catch (e) {
-      list.innerHTML = `<div class="empty-state">릴리스 조회 실패: ${String(e)}</div>`;
+      list.innerHTML = `<div class="empty-state">릴리스 조회 실패: ${escHtml(String(e))}</div>`;
     }
   };
   el("btn-load-vodka-releases")?.addEventListener("click", () => void loadVodkaReleases());
@@ -1407,7 +1447,7 @@ export function setupVodkaSuite(ctx: VodkaSuiteCtx) {
         list.appendChild(row);
       }
     } catch (e) {
-      list.innerHTML = `<div class="empty-state">탐색 실패: ${String(e)}</div>`;
+      list.innerHTML = `<div class="empty-state">탐색 실패: ${escHtml(String(e))}</div>`;
     }
   };
   el("btn-scan-ext-saves")?.addEventListener("click", () => void scanExternalSaves(null));
@@ -1434,7 +1474,7 @@ export function setupVodkaSuite(ctx: VodkaSuiteCtx) {
     if (!list) return;
     const dir = ctx.getVodkaDir();
     if (!dir) {
-      list.innerHTML = '<div class="empty-state">먼저 경로 설정에서 VODKA 폴더를 지정해 주세요.</div>';
+      list.innerHTML = '<div class="empty-state">먼저 런처 설정에서 VODKA 폴더를 지정해 주세요.</div>';
       masterBtn?.classList.add("hidden");
       return;
     }
@@ -1466,7 +1506,7 @@ export function setupVodkaSuite(ctx: VodkaSuiteCtx) {
         ...st.scripts.map((item) => ({ kind: "scripts" as const, label: "스크립트", item })),
       ];
       if (!combined.length) {
-        list.innerHTML = `<div class="empty-state">VISE(${st.dir})가 감지되었지만 plugins / scripts 항목이 비어 있어요.</div>`;
+        list.innerHTML = `<div class="empty-state">VISE(${escHtml(String(st.dir ?? ""))})가 감지되었지만 plugins / scripts 항목이 비어 있어요.</div>`;
         return;
       }
       list.innerHTML = "";
@@ -1512,7 +1552,7 @@ export function setupVodkaSuite(ctx: VodkaSuiteCtx) {
         list.appendChild(row);
       }
     } catch (e) {
-      list.innerHTML = `<div class="empty-state">VISE 상태 확인 실패: ${String(e)}</div>`;
+      list.innerHTML = `<div class="empty-state">VISE 상태 확인 실패: ${escHtml(String(e))}</div>`;
     }
   };
   el("btn-refresh-vise")?.addEventListener("click", () => void refreshVise());
@@ -1567,7 +1607,7 @@ export function setupVodkaSuite(ctx: VodkaSuiteCtx) {
       setVeyraChip("veyra-chip-app", "unknown", "VODKA 폴더 필요");
       setVeyraChip("veyra-chip-db", "unknown", "VODKA 폴더 필요");
       setVeyraChip("veyra-chip-reshade", "unknown", "VODKA 폴더 필요");
-      setVeyraChip("veyra-chip-compat", "unknown", "먼저 경로 설정에서 VODKA 폴더를 지정해 주세요.");
+      setVeyraChip("veyra-chip-compat", "unknown", "먼저 런처 설정에서 VODKA 폴더를 지정해 주세요.");
       return;
     }
     try {
@@ -1652,7 +1692,7 @@ export function setupVodkaSuite(ctx: VodkaSuiteCtx) {
 
   el("btn-veyra-install")?.addEventListener("click", async () => {
     const dir = ctx.getVodkaDir();
-    if (!dir) { ctx.showToast("먼저 경로 설정에서 VODKA 폴더를 지정해 주세요."); return; }
+    if (!dir) { ctx.showToast("먼저 런처 설정에서 VODKA 폴더를 지정해 주세요."); return; }
     const vendor = (el("veyra-vendor") as HTMLSelectElement | null)?.value || "NVIDIA";
     const ok = await ctx.askConfirm(
       `Veyra 2.2.5 Portable RadioSub (${vendor}) 판을 자동 설치할까요?`,
@@ -1683,7 +1723,7 @@ export function setupVodkaSuite(ctx: VodkaSuiteCtx) {
 
   const runKrDbInstall = async (isDir: boolean, btn: HTMLButtonElement | null) => {
     const dir = ctx.getVodkaDir();
-    if (!dir) { ctx.showToast("먼저 경로 설정에서 VODKA 폴더를 지정해 주세요."); return; }
+    if (!dir) { ctx.showToast("먼저 런처 설정에서 VODKA 폴더를 지정해 주세요."); return; }
     const prevText = btn?.textContent || "";
     try {
       const picked = await open({
@@ -1711,7 +1751,7 @@ export function setupVodkaSuite(ctx: VodkaSuiteCtx) {
 
   el("btn-veyra-prepare-police")?.addEventListener("click", async () => {
     const dir = ctx.getVodkaDir();
-    if (!dir) { ctx.showToast("먼저 경로 설정에서 VODKA 폴더를 지정해 주세요."); return; }
+    if (!dir) { ctx.showToast("먼저 런처 설정에서 VODKA 폴더를 지정해 주세요."); return; }
     const ok = await ctx.askConfirm(
       "경찰 무전 오디오 데이터를 풀까요?",
       "Veyra 내장 Python으로 경찰 무전 인식 데이터(약 5GB)를 준비해요. 최초 1회 몇 분 정도 걸릴 수 있어요.",
@@ -1742,7 +1782,7 @@ export function setupVodkaSuite(ctx: VodkaSuiteCtx) {
 
   const runReshadeInstall = async (isDir: boolean, btn: HTMLButtonElement | null) => {
     const dir = ctx.getVodkaDir();
-    if (!dir) { ctx.showToast("먼저 경로 설정에서 VODKA 폴더를 지정해 주세요."); return; }
+    if (!dir) { ctx.showToast("먼저 런처 설정에서 VODKA 폴더를 지정해 주세요."); return; }
     const prevText = btn?.textContent || "";
     try {
       const picked = await open({
@@ -1770,7 +1810,7 @@ export function setupVodkaSuite(ctx: VodkaSuiteCtx) {
 
   el("btn-veyra-toggle-reshade")?.addEventListener("click", async () => {
     const dir = ctx.getVodkaDir();
-    if (!dir) { ctx.showToast("먼저 경로 설정에서 VODKA 폴더를 지정해 주세요."); return; }
+    if (!dir) { ctx.showToast("먼저 런처 설정에서 VODKA 폴더를 지정해 주세요."); return; }
     try {
       const msg = await invoke<string>("toggle_reshade", { vodkaDir: dir, enabled: !lastReshadeEnabled });
       ctx.showToast(msg);
@@ -1782,7 +1822,7 @@ export function setupVodkaSuite(ctx: VodkaSuiteCtx) {
 
   el("btn-veyra-fix-compat")?.addEventListener("click", async () => {
     const dir = ctx.getVodkaDir();
-    if (!dir) { ctx.showToast("먼저 경로 설정에서 VODKA 폴더를 지정해 주세요."); return; }
+    if (!dir) { ctx.showToast("먼저 런처 설정에서 VODKA 폴더를 지정해 주세요."); return; }
     try {
       const msg = await invoke<string>("fix_optiscaler_reshade_compat", { vodkaDir: dir });
       ctx.showToast(msg);
@@ -1794,7 +1834,7 @@ export function setupVodkaSuite(ctx: VodkaSuiteCtx) {
 
   el("btn-veyra-launch")?.addEventListener("click", async () => {
     const dir = ctx.getVodkaDir();
-    if (!dir) { ctx.showToast("먼저 경로 설정에서 VODKA 폴더를 지정해 주세요."); return; }
+    if (!dir) { ctx.showToast("먼저 런처 설정에서 VODKA 폴더를 지정해 주세요."); return; }
     try {
       const pid = await invoke<number>("launch_veyra", { vodkaDir: dir });
       ctx.showToast(`Veyra 자막기를 실행했어요! (PID ${pid})`);

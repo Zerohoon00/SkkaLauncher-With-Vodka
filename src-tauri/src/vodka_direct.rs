@@ -374,6 +374,8 @@ const MANAGED_LARP_ENV_KEYS: &[&str] = &[
     "LARP_MIP_BIAS",
     "LARP_KEPT_MIPS_MB",
     "LARP_DSTORAGE_CACHE_GB",
+    "LARP_D3D12_DRED",
+    "LARP_DLSS_NR_PATH",
 ];
 
 #[derive(Debug, Clone, Serialize)]
@@ -790,9 +792,18 @@ fn resolve_bindings_file(
         }
     }
     let larp_dir = data_dir.join("larp");
-    for dir in [game_dir, Some(vodka_dir), Some(data_dir), Some(larp_dir.as_path())]
-        .into_iter()
-        .flatten()
+    let local_larp = std::env::var_os("LOCALAPPDATA").map(|p| PathBuf::from(p).join("larp"));
+    let roaming_vodka = std::env::var_os("APPDATA").map(|p| PathBuf::from(p).join("vodka"));
+    for dir in [
+        game_dir,
+        Some(vodka_dir),
+        Some(data_dir),
+        Some(larp_dir.as_path()),
+        local_larp.as_deref(),
+        roaming_vodka.as_deref(),
+    ]
+    .into_iter()
+    .flatten()
     {
         let p = dir.join("bindings.ini");
         if p.is_file() {
@@ -869,9 +880,15 @@ pub fn launch_vodka_direct(app: &tauri::AppHandle, vodka_dir: &Path, config: &Va
     let xess_dir = resolve_runtime_dir(vodka_dir, game_dir.as_deref(), "xess", "libxess.dll")
         .or_else(|| resolve_runtime_dir(vodka_dir, game_dir.as_deref(), "xess", "libxess_fg.dll"))
         .unwrap_or_else(|| vodka_dir.join("xess"));
-    cmd.env("LARP_DLSS_PATH", dlss_dir)
+    cmd.env("LARP_DLSS_PATH", &dlss_dir)
         .env("LARP_FSR_PATH", fsr_dir)
         .env("LARP_XESS_PATH", xess_dir);
+    let nr_compat_dir = vodka_dir.join("dlss-nr-compat");
+    if !dlss_dir.join("nvngx_dlssnr.dll").is_file()
+        && nr_compat_dir.join("nvngx_dlssnr.dll").is_file()
+    {
+        cmd.env("LARP_DLSS_NR_PATH", &nr_compat_dir);
+    }
     if let Some(sl_dir) = resolve_runtime_dir(vodka_dir, game_dir.as_deref(), "streamline", "sl.interposer.dll") {
         cmd.env("LARP_STREAMLINE_DIR", sl_dir);
     }
@@ -899,7 +916,9 @@ pub fn launch_vodka_direct(app: &tauri::AppHandle, vodka_dir: &Path, config: &Va
     // 프레임 생성 (XeMFG 단독 모드 우선 → 아니면 기본 XeSS FG → 아니면 DLSS INT8 / MFG Unlocker)
     let mfg_cfg_path = crate::mfg_config::config_path(vodka_dir);
     let mfg_status_path = vodka_dir.join("RTXMFG-Universal.status.json");
-    let xemfg_standalone = crate::mfg_config::is_xemfg_standalone_enabled(vodka_dir);
+    let opti_plugin_mfg = vodka_dir.join("OptiScaler").join("plugins").join("MFGUnlocker.asi").is_file();
+    let xemfg_standalone = crate::mfg_config::is_xemfg_standalone_enabled(vodka_dir)
+        && !(opti_plugin_mfg && cfg_bool(config, "launch", "useMfgUnlocker") == Some(false));
     let mut loaded_mfg = false;
     if xemfg_standalone {
         let _ = crate::mfg_config::sync_xemfg_runtime_files(vodka_dir);
@@ -1073,28 +1092,29 @@ pub fn launch_vodka_direct(app: &tauri::AppHandle, vodka_dir: &Path, config: &Va
         cmd.env("LARP_DSTORAGE_CACHE_GB", cap);
     }
 
-    // CLI 인자: run <game_exe> --execute --console <series-s|series-x> [--stream-budget N] [--card-budget N] -- [-skipToIIS]
-    if let Some(ref gd) = game_dir {
-        let game_exe = gd.join("game_scarlett_master.exe");
-        if game_exe.is_file() {
-            let console = resolve_console(config);
-            cmd.arg("run")
-                .arg(&game_exe)
-                .arg("--execute")
-                .args(["--console", console]);
-            if let Some(sb) = cfg_num_str(config, "launch", "streamBudget") {
-                cmd.args(["--stream-budget", &sb]);
-            }
-            if let Some(cb) = cfg_num_str(config, "launch", "cardBudget") {
-                cmd.args(["--card-budget", &cb]);
-            }
-            cmd.arg("--");
-            if cfg_bool(config, "launch", "skipIntro") == Some(true)
-                || cfg_bool(config, "launch", "skipToIIS") == Some(true)
-            {
-                cmd.arg("-skipToIIS");
-            }
-        }
+    // Fail fast if game folder or game_scarlett_master.exe is missing (no empty vodka.exe spawn)
+    let Some(ref gd) = game_dir else {
+        bail!("게임 원본 폴더를 찾을 수 없어요. 먼저 '런처 설정'에서 game_scarlett_master.exe가 있는 폴더를 지정해 주세요.");
+    };
+    let game_exe = gd.join("game_scarlett_master.exe");
+    if !game_exe.is_file() {
+        bail!("게임 실행 파일(game_scarlett_master.exe)이 없어요: {}", game_exe.display());
+    }
+    cmd.arg("run")
+        .arg(&game_exe)
+        .arg("--execute")
+        .args(["--console", console]);
+    if let Some(sb) = cfg_num_str(config, "launch", "streamBudget") {
+        cmd.args(["--stream-budget", &sb]);
+    }
+    if let Some(cb) = cfg_num_str(config, "launch", "cardBudget") {
+        cmd.args(["--card-budget", &cb]);
+    }
+    cmd.arg("--");
+    if cfg_bool(config, "launch", "skipIntro") == Some(true)
+        || cfg_bool(config, "launch", "skipToIIS") == Some(true)
+    {
+        cmd.arg("-skipToIIS");
     }
 
     let mut child = cmd
@@ -1122,6 +1142,7 @@ pub fn launch_vodka_direct(app: &tauri::AppHandle, vodka_dir: &Path, config: &Va
 }
 
 pub(crate) fn find_vodka_pids() -> Vec<u32> {
+    let shader_pid = *shader_pid_store().lock().unwrap_or_else(|e| e.into_inner());
     let Ok(out) = hidden_cmd("tasklist", &["/FI", "IMAGENAME eq vodka.exe", "/NH"]).output() else {
         return Vec::new();
     };
@@ -1130,7 +1151,11 @@ pub(crate) fn find_vodka_pids() -> Vec<u32> {
         .filter_map(|line| {
             let mut c = line.split_whitespace();
             c.next()?.eq_ignore_ascii_case("vodka.exe").then_some(())?;
-            c.next()?.parse().ok()
+            let pid: u32 = c.next()?.parse().ok()?;
+            if shader_pid == Some(pid) {
+                return None;
+            }
+            Some(pid)
         })
         .collect()
 }
@@ -1164,7 +1189,11 @@ pub fn prepare_shaders(
     clear_managed_larp_envs(&mut cmd);
     cmd.env("LARP_LOG", "info").env("NO_COLOR", "1");
 
-    if let Some(gd) = cfg_str(config, "paths", "gameDir") {
+    let resolved_gd_prep = crate::mod_registry::resolve_game_dir(
+        vodka_dir,
+        cfg_str(config, "paths", "gameDir").map(Path::new),
+    );
+    if let Some(ref gd) = resolved_gd_prep {
         cmd.env("LARP_GAME_DIR", gd);
     }
     let cache_dir = cfg_str(config, "paths", "cacheDir")
@@ -1211,6 +1240,10 @@ pub fn prepare_shaders(
         if let Some(preset) = cfg_str(config, "launch", "dlssPreset").filter(|s| !s.eq_ignore_ascii_case("default")) {
             cmd.env("LARP_DLSS_PRESET", preset);
         }
+        let opti_plugin_mfg = vodka_dir.join("OptiScaler").join("plugins").join("MFGUnlocker.asi").is_file();
+        let xemfg_active = crate::mfg_config::is_xemfg_standalone_enabled(vodka_dir)
+            && !(opti_plugin_mfg && cfg_bool(config, "launch", "useMfgUnlocker") == Some(false));
+        if !xemfg_active {
         if let Some(int8) = cfg_str(config, "launch", "dlssInt8").filter(|s| !s.eq_ignore_ascii_case("off")) {
             let int8_dir = resolve_runtime_dir(vodka_dir, game_dir.as_deref(), "dlss-int8", "dlssg_sm86.dll")
                 .unwrap_or_else(|| vodka_dir.join("dlss-int8"));
@@ -1218,6 +1251,7 @@ pub fn prepare_shaders(
             if matches!(detect_nvidia_arch(), Some("turing" | "ampere")) {
                 cmd.env("LARP_DLSS_INT8_FG", "1");
             }
+        }
         }
         let mut owned = Vec::new();
         if cfg_bool(config, "launch", "ultimateEdition") == Some(true) {
@@ -1374,7 +1408,7 @@ pub fn open_vodka_subdir(config: &Value, folder: &str) -> Result<()> {
 fn read_live_fps(vodka_dir: Option<&Path>, pid: u32) -> Option<(f64, f64)> {
     let status_file = vodka_dir?.join("RTXMFG-Universal.status.json");
     let text = fs::read_to_string(status_file).ok()?;
-    let v = serde_json::from_str::<Value>(&text).ok()?;
+    let v = serde_json::from_str::<Value>(text.trim_start_matches('\u{feff}')).ok()?;
 
     if v.get("pid").and_then(Value::as_u64) != Some(pid as u64) {
         return None;
@@ -1413,6 +1447,12 @@ fn read_live_fps(vodka_dir: Option<&Path>, pid: u32) -> Option<(f64, f64)> {
     }
 
     None
+}
+
+pub fn read_vram_observed(data_dir: &Path) -> Option<Value> {
+    let p = data_dir.join("7952987A").join("vram-observed.json");
+    let raw = fs::read_to_string(p).ok()?;
+    serde_json::from_str::<Value>(raw.trim_start_matches('\u{feff}')).ok()
 }
 
 pub fn get_play_telemetry_in(vodka_dir: Option<&Path>) -> PlayTelemetry {

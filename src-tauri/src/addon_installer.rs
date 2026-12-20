@@ -45,6 +45,9 @@ struct GithubAsset {
 }
 
 pub fn install_addon_online(vodka_dir: &Path, id: &str) -> Result<AddonInstallOutcome> {
+    if crate::mod_updater::is_game_or_vodka_running() {
+        return Err(anyhow!("게임 또는 VODKA 실행 중에는 애드온을 설치/업데이트할 수 없어요. 먼저 종료해 주세요."));
+    }
     fs::create_dir_all(vodka_dir)
         .with_context(|| format!("대상 폴더 생성 실패: {}", vodka_dir.display()))?;
 

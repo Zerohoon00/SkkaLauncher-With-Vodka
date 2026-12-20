@@ -458,7 +458,7 @@ fn apply_truekeys_preset_inner(
     let has_amd = gd.join("amd_fidelityfx_loader_xbox.dll").is_file()
         || gd.join("amd_fidelityfx_loader_xbox_original.dll").is_file();
 
-    let downloaded = if has_amd {
+    let downloaded = if has_amd && !(vodka_dir.join("truekeys.exe").is_file() && (vodka_dir.join("truekeys.dll").is_file() || vodka_dir.join("truekeys.dll.disabled").is_file())) {
         ensure_truekeys_binaries(vodka_dir, Some(&gd), data_dir)?
     } else {
         false
@@ -624,21 +624,21 @@ pub fn normalize_truekeys_key_name(raw: &str) -> Result<String> {
         "DOWN" | "ARROWDOWN" => Some("Down"),
         "INSERT" => Some("Insert"),
         "DELETE" => Some("Delete"),
-        "NUM0" => Some("Num0"),
-        "NUM1" => Some("Num1"),
-        "NUM2" => Some("Num2"),
-        "NUM3" => Some("Num3"),
-        "NUM4" => Some("Num4"),
-        "NUM5" => Some("Num5"),
-        "NUM6" => Some("Num6"),
-        "NUM7" => Some("Num7"),
-        "NUM8" => Some("Num8"),
-        "NUM9" => Some("Num9"),
-        "NUMMUL" => Some("NumMul"),
-        "NUMADD" => Some("NumAdd"),
-        "NUMSUB" => Some("NumSub"),
-        "NUMDEC" | "DECIMAL" | "NUMDECIMAL" => Some("NumDecimal"),
-        "NUMDIV" => Some("NumDiv"),
+        "NUM0" | "NUMPAD0" => Some("Num0"),
+        "NUM1" | "NUMPAD1" => Some("Num1"),
+        "NUM2" | "NUMPAD2" => Some("Num2"),
+        "NUM3" | "NUMPAD3" => Some("Num3"),
+        "NUM4" | "NUMPAD4" => Some("Num4"),
+        "NUM5" | "NUMPAD5" => Some("Num5"),
+        "NUM6" | "NUMPAD6" => Some("Num6"),
+        "NUM7" | "NUMPAD7" => Some("Num7"),
+        "NUM8" | "NUMPAD8" => Some("Num8"),
+        "NUM9" | "NUMPAD9" => Some("Num9"),
+        "NUMMUL" | "NUMPADMULTIPLY" | "MULTIPLY" => Some("NumMul"),
+        "NUMADD" | "NUMPADADD" | "ADD" => Some("NumAdd"),
+        "NUMSUB" | "NUMPADSUBTRACT" | "SUBTRACT" => Some("NumSub"),
+        "NUMDEC" | "NUMPADDECIMAL" | "DECIMAL" | "NUMDECIMAL" => Some("NumDecimal"),
+        "NUMDIV" | "NUMPADDIVIDE" | "DIVIDE" => Some("NumDiv"),
         ";" | "SEMICOLON" => Some("Semicolon"),
         "=" | "EQUAL" | "EQUALS" => Some("Equals"),
         "," | "COMMA" => Some("Comma"),
@@ -740,10 +740,13 @@ pub fn toggle_truekeys(
 /// Convert Windows Virtual-Key decimal/hex code to human-readable key name.
 fn vk_to_name(vk: &str) -> String {
     let trimmed = vk.trim();
+    if trimmed.eq_ignore_ascii_case("auto") {
+        return "자동".into();
+    }
     if trimmed.is_empty()
         || trimmed == "0"
+        || trimmed == "-1"
         || trimmed.eq_ignore_ascii_case("none")
-        || trimmed.eq_ignore_ascii_case("auto")
     {
         return "없음".into();
     }
@@ -898,12 +901,21 @@ fn read_ini_key(path: &Path, key: &str) -> Option<String> {
 fn write_ini_key(path: &Path, section_if_missing: &str, key: &str, new_val: &str) -> Result<()> {
     let existing = fs::read_to_string(path).unwrap_or_default();
     let newline = if existing.contains("\r\n") { "\r\n" } else { "\n" };
-    let mut lines: Vec<String> = existing.lines().map(|l| l.to_string()).collect();
+    let mut lines: Vec<String> = existing.trim_start_matches('\u{feff}').lines().map(|l| l.to_string()).collect();
     let mut replaced = false;
+    let mut cur_sec = String::new();
+    let want_sec = section_if_missing.trim();
 
     for line in &mut lines {
         let t = line.trim();
+        if t.starts_with('[') && t.ends_with(']') {
+            cur_sec = t[1..t.len() - 1].trim().to_string();
+            continue;
+        }
         if !t.starts_with([';', '#']) {
+            if !want_sec.is_empty() && !cur_sec.eq_ignore_ascii_case(want_sec) {
+                continue;
+            }
             if let Some((k, _)) = t.split_once('=') {
                 if k.trim().eq_ignore_ascii_case(key) {
                     *line = format!("{}={}", k.trim(), new_val);
@@ -968,8 +980,13 @@ fn collect_extra_ini_keys(
             if !is_hotkey_like {
                 continue;
             }
-            // Skip boolean/non-key flags like "KeyRepeat" or "UseHotkey"
-            if kl.contains("enable") || kl.contains("use") || kl.contains("repeat") || kl.contains("delay") {
+            // Skip boolean/non-key flags like "KeyRepeat", "UseHotkey", "ShortcutKeyRequireCtrl"
+            if kl.contains("enable")
+                || kl.contains("use")
+                || kl.contains("repeat")
+                || kl.contains("delay")
+                || kl.contains("require")
+            {
                 continue;
             }
             let raw_val = if reshade_csv {
@@ -1234,9 +1251,16 @@ pub fn save_mod_hotkey(
             let path = vodka_dir.join("OptiScaler.ini");
             let k = key_id.filter(|s| !s.is_empty()).unwrap_or("ShortcutKey");
             let sec = section.filter(|s| !s.is_empty()).unwrap_or("Menu");
-            let vk = name_to_vk(clean)
-                .context("지원되는 키 이름(Insert, Home, PageUp, F1~F12, 없음 등)을 입력해 주세요.")?;
-            write_ini_key(&path, sec, k, &vk.to_string())?;
+            let out_val = if clean == "자동" || clean.eq_ignore_ascii_case("auto") {
+                "auto".to_string()
+            } else if clean == "없음" || clean.eq_ignore_ascii_case("none") {
+                "-1".to_string()
+            } else {
+                let vk = name_to_vk(clean)
+                    .context("지원되는 키 이름(Insert, Home, PageUp, F1~F12, 없음 등)을 입력해 주세요.")?;
+                vk.to_string()
+            };
+            write_ini_key(&path, sec, k, &out_val)?;
         }
         "reshade" => {
             let vk = name_to_vk(clean)

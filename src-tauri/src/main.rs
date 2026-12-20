@@ -22,7 +22,7 @@ mod vodka_updater;
 
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::Manager;
+use tauri::{Emitter, Manager};
 
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
@@ -62,6 +62,8 @@ struct SkuzaPaths {
     game_dir: Option<String>,
     #[serde(rename = "bindings")]
     bindings: Option<String>,
+    #[serde(rename = "cacheDir")]
+    cache_dir: Option<String>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -191,7 +193,7 @@ fn load_own_config() -> LauncherConfig {
     own_config_path()
         .ok()
         .and_then(|p| fs::read_to_string(p).ok())
-        .and_then(|s| serde_json::from_str(&s).ok())
+        .and_then(|s| serde_json::from_str(s.trim_start_matches('\u{feff}')).ok())
         .unwrap_or_default()
 }
 
@@ -275,7 +277,7 @@ fn find_packages_dir() -> Option<PathBuf> {
 fn load_package_manifest(packages_dir: &Path) -> PackageManifest {
     fs::read_to_string(packages_dir.join("manifest.json"))
         .ok()
-        .and_then(|s| serde_json::from_str(&s).ok())
+        .and_then(|s| serde_json::from_str(s.trim_start_matches('\u{feff}')).ok())
         .unwrap_or_default()
 }
 
@@ -1002,7 +1004,13 @@ async fn install_all(vodka_dir: String) -> Result<InstallResult, String> {
 }
 
 #[tauri::command]
-fn check_updates(vodka_dir: String) -> Result<Vec<UpdateItem>, String> {
+async fn check_updates(vodka_dir: String) -> Result<Vec<UpdateItem>, String> {
+    tauri::async_runtime::spawn_blocking(move || check_updates_sync(vodka_dir))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+fn check_updates_sync(vodka_dir: String) -> Result<Vec<UpdateItem>, String> {
     let dir = PathBuf::from(vodka_dir.trim());
     let manifest = find_packages_dir()
         .map(|p| load_package_manifest(&p))
@@ -1049,7 +1057,17 @@ fn check_updates(vodka_dir: String) -> Result<Vec<UpdateItem>, String> {
 }
 
 #[tauri::command]
-fn update_component(
+async fn update_component(
+    id: String,
+    vodka_dir: String,
+    download_url: Option<String>,
+) -> Result<InstallResult, String> {
+    tauri::async_runtime::spawn_blocking(move || update_component_sync(id, vodka_dir, download_url))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+fn update_component_sync(
     id: String,
     vodka_dir: String,
     download_url: Option<String>,
@@ -1178,7 +1196,13 @@ fn update_component(
 }
 
 #[tauri::command]
-fn export_saves(save_dir: String, dest_zip: String) -> Result<SaveOpResult, String> {
+async fn export_saves(save_dir: String, dest_zip: String) -> Result<SaveOpResult, String> {
+    tauri::async_runtime::spawn_blocking(move || export_saves_sync(save_dir, dest_zip))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+fn export_saves_sync(save_dir: String, dest_zip: String) -> Result<SaveOpResult, String> {
     let src = PathBuf::from(save_dir.trim());
     if !src.is_dir() {
         return Err("세이브 폴더가 존재하지 않습니다.".into());
@@ -1196,7 +1220,16 @@ fn export_saves(save_dir: String, dest_zip: String) -> Result<SaveOpResult, Stri
 }
 
 #[tauri::command]
-fn import_saves(save_dir: String, src_zip: String) -> Result<SaveOpResult, String> {
+async fn import_saves(save_dir: String, src_zip: String) -> Result<SaveOpResult, String> {
+    tauri::async_runtime::spawn_blocking(move || import_saves_sync(save_dir, src_zip))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+fn import_saves_sync(save_dir: String, src_zip: String) -> Result<SaveOpResult, String> {
+    if mod_updater::is_game_or_vodka_running() {
+        return Err("게임 또는 VODKA 실행 중에는 세이브를 덮어쓸 수 없어요. 먼저 종료해 주세요.".into());
+    }
     let dst_dir = PathBuf::from(save_dir.trim());
     let zip_path = PathBuf::from(src_zip.trim());
     if !zip_path.is_file() {
@@ -1308,13 +1341,17 @@ fn list_mods() -> Result<Vec<mods::ManagedMod>, String> {
 }
 
 #[tauri::command]
-fn add_and_install_mod(
+async fn add_and_install_mod(
     vodka_dir: String,
     url: String,
     name: Option<String>,
     description: Option<String>,
 ) -> Result<mods::ManagedMod, String> {
-    mods::add_and_install_mod(&vodka_dir, &url, name, description).map_err(|e| e.to_string())
+    tauri::async_runtime::spawn_blocking(move || {
+        mods::add_and_install_mod(&vodka_dir, &url, name, description).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -1323,13 +1360,19 @@ fn update_mod_description(id: String, description: String) -> Result<mods::Manag
 }
 
 #[tauri::command]
-fn check_mod_updates() -> Result<Vec<mods::ManagedMod>, String> {
-    mods::check_mod_updates().map_err(|e| e.to_string())
+async fn check_mod_updates() -> Result<Vec<mods::ManagedMod>, String> {
+    tauri::async_runtime::spawn_blocking(|| mods::check_mod_updates().map_err(|e| e.to_string()))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-fn update_mod(vodka_dir: String, id: String) -> Result<mods::ManagedMod, String> {
-    mods::update_mod(&vodka_dir, &id).map_err(|e| e.to_string())
+async fn update_mod(vodka_dir: String, id: String) -> Result<mods::ManagedMod, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        mods::update_mod(&vodka_dir, &id).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -1525,10 +1568,21 @@ fn remove_component(id: String, vodka_dir: String) -> Result<String, String> {
     let target = PathBuf::from(vodka_dir.trim());
     match id.to_ascii_lowercase().as_str() {
         "menyoo" => {
-            for f in ["dxgi.dll", "dxgi.dll.disabled"] {
-                let p = target.join(f);
+            let opti_owns_dxgi = target.join("OptiScaler.ini").is_file()
+                && target.join("dxgi.dll").is_file()
+                && !target.join("d3d12.dll").is_file();
+            for rel in ["mods/Menyoo.asi", "mods/Menyoo.asi.disabled", "Menyoo.asi", "Menyoo.asi.disabled"] {
+                let p = target.join(rel);
                 if p.is_file() {
-                    fs::remove_file(&p).map_err(|e| format!("{f} 삭제 실패: {e}"))?;
+                    fs::remove_file(&p).map_err(|e| format!("{rel} 삭제 실패: {e}"))?;
+                }
+            }
+            if !opti_owns_dxgi {
+                for f in ["dxgi.dll", "dxgi.dll.disabled"] {
+                    let p = target.join(f);
+                    if p.is_file() {
+                        fs::remove_file(&p).map_err(|e| format!("{f} 삭제 실패: {e}"))?;
+                    }
                 }
             }
             Ok("Menyoo DX12를 제거했어요. (설정·한글 파일은 유지됨)".into())
@@ -1640,7 +1694,13 @@ fn normalize_gdrive_or_direct_url(raw: &str) -> String {
 }
 
 #[tauri::command]
-fn install_vodka_from_zip(dest_dir: String, zip_path: String) -> Result<AppStatus, String> {
+async fn install_vodka_from_zip(dest_dir: String, zip_path: String) -> Result<AppStatus, String> {
+    tauri::async_runtime::spawn_blocking(move || install_vodka_from_zip_sync(dest_dir, zip_path))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+fn install_vodka_from_zip_sync(dest_dir: String, zip_path: String) -> Result<AppStatus, String> {
     let dst = PathBuf::from(dest_dir.trim());
     let src_zip = PathBuf::from(zip_path.trim());
     if !src_zip.is_file() {
@@ -1800,7 +1860,7 @@ fn update_menyoo_korean_only(
     // Validate JSON before overwriting
     let text = String::from_utf8(raw_bytes)
         .map_err(|_| "UTF-8 JSON 파일이 아니에요. Google Drive 공유 권한이 '링크가 있는 모든 사용자'인지 확인해 주세요.".to_string())?;
-    let _: serde_json::Value = serde_json::from_str(&text)
+    let _: serde_json::Value = serde_json::from_str(text.trim_start_matches('\u{feff}'))
         .map_err(|_| "올바른 ko-KR.json 형식이 아니에요. 다운로드 페이지(HTML)가 내려받아졌을 수 있어요.".to_string())?;
 
     let lang_dir = target.join("menyooStuff").join("languages");
@@ -1825,17 +1885,7 @@ fn get_vodka_graphics() -> Result<serde_json::Value, String> {
 fn resolve_settings_ini_path() -> Result<PathBuf, String> {
     let skuza = load_skuza_config();
     let data_dir = resolve_data_dir(&skuza);
-    let prefs = extras::load_prefs();
-    let saves_dir = prefs
-        .save_dir_override
-        .filter(|s| !s.trim().is_empty())
-        .map(PathBuf::from)
-        .unwrap_or_else(|| resolve_saves_dir(&data_dir));
-    let title_dir = saves_dir
-        .parent()
-        .map(Path::to_path_buf)
-        .unwrap_or_else(|| data_dir.join(DEFAULT_TITLE_ID));
-    Ok(title_dir.join("settings.ini"))
+    Ok(data_dir.join(DEFAULT_TITLE_ID).join("settings.ini"))
 }
 
 #[tauri::command]
@@ -1944,6 +1994,16 @@ fn check_core_mod_updates(vodka_dir: String) -> Result<Vec<UpdateItem>, String> 
 }
 
 fn resolve_cache_dir() -> PathBuf {
+    let skuza = load_skuza_config();
+    if let Some(dir) = skuza
+        .paths
+        .as_ref()
+        .and_then(|p| p.cache_dir.as_deref())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        return PathBuf::from(dir);
+    }
     let prefs = extras::load_prefs();
     if let Some(dir) = prefs.cache_dir_override.filter(|s| !s.trim().is_empty()) {
         return PathBuf::from(dir);
@@ -1975,10 +2035,14 @@ fn scan_native_mods(vodka_dir: String) -> Vec<slvk_tools::NativeModInfo> {
 }
 
 #[tauri::command]
-fn auto_fix_diagnostics(vodka_dir: String) -> Result<Vec<String>, String> {
-    let pkg = find_packages_dir();
-    slvk_tools::auto_fix_diagnostics(Path::new(vodka_dir.trim()), pkg.as_deref())
-        .map_err(|e| e.to_string())
+async fn auto_fix_diagnostics(vodka_dir: String) -> Result<Vec<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let pkg = find_packages_dir();
+        slvk_tools::auto_fix_diagnostics(Path::new(vodka_dir.trim()), pkg.as_deref())
+            .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -1987,10 +2051,18 @@ fn is_safe_mode_active(vodka_dir: String) -> bool {
 }
 
 #[tauri::command]
-fn launch_safe_mode(vodka_dir: String) -> Result<Vec<String>, String> {
+fn launch_safe_mode(app: tauri::AppHandle, vodka_dir: String) -> Result<Vec<String>, String> {
     let dir = Path::new(vodka_dir.trim());
     let moved = slvk_tools::enter_safe_mode(dir).map_err(|e| e.to_string())?;
-    launch_vodka(vodka_dir)?;
+    let mut cfg = extras::read_skuza_config_value();
+    if !cfg.is_object() {
+        cfg = serde_json::json!({});
+    }
+    if !cfg.get("launch").is_some_and(|v| v.is_object()) {
+        cfg["launch"] = serde_json::json!({});
+    }
+    cfg["launch"]["disableNativeMods"] = serde_json::Value::Bool(true);
+    vodka_direct::launch_vodka_direct(&app, dir, &cfg).map_err(|e| e.to_string())?;
     Ok(moved)
 }
 
@@ -2412,7 +2484,7 @@ fn save_kbm_bindings(vodka_dir: String, bindings: kbm::KbmBindings) -> Result<St
     let g_dir = skuza.paths.as_ref().and_then(|p| p.game_dir.as_deref());
     let path = kbm::resolve_bindings_path(b_override, g_dir, Path::new(vodka_dir.trim()));
     kbm::save_kbm_bindings(&path, &bindings).map_err(|e| e.to_string())?;
-    Ok("키보드/마우스 조작 설정(bindings.ini)을 저장했어요.".into())
+    Ok(path.to_string_lossy().to_string())
 }
 
 #[tauri::command]
@@ -2581,7 +2653,7 @@ fn set_data_dir(path: String) -> Result<serde_json::Value, String> {
     let mut root: serde_json::Value = if cfg_path.is_file() {
         let raw = fs::read_to_string(&cfg_path)
             .map_err(|e| format!("launcher-config.json 읽기 실패: {e}"))?;
-        serde_json::from_str(&raw).unwrap_or_else(|_| serde_json::json!({}))
+        serde_json::from_str(raw.trim_start_matches('\u{feff}')).unwrap_or_else(|_| serde_json::json!({}))
     } else {
         serde_json::json!({})
     };
@@ -2623,7 +2695,7 @@ fn reset_data_dir() -> Result<serde_json::Value, String> {
     let cfg_path = extras::skuza_config_path().map_err(|e| e.to_string())?;
     if cfg_path.is_file() {
         if let Ok(raw) = fs::read_to_string(&cfg_path) {
-            if let Ok(mut root) = serde_json::from_str::<serde_json::Value>(&raw) {
+            if let Ok(mut root) = serde_json::from_str::<serde_json::Value>(raw.trim_start_matches('\u{feff}')) {
                 if let Some(paths) = root.get_mut("paths").and_then(|v| v.as_object_mut()) {
                     if paths.remove("dataDir").is_some() {
                         let serialized = serde_json::to_string_pretty(&root)
@@ -2653,7 +2725,8 @@ fn reset_data_dir() -> Result<serde_json::Value, String> {
 }
 
 #[tauri::command]
-async fn run_pc_check(vodka_dir: String) -> Vec<pc_check::PcCheckItem> {
+async fn run_pc_check(vodka_dir: Option<String>) -> Vec<pc_check::PcCheckItem> {
+    let vdir = vodka_dir.unwrap_or_default();
     let skuza = load_skuza_config();
     let game_dir = skuza
         .paths
@@ -2664,13 +2737,20 @@ async fn run_pc_check(vodka_dir: String) -> Vec<pc_check::PcCheckItem> {
     let cache_dir = resolve_cache_dir();
     tauri::async_runtime::spawn_blocking(move || {
         pc_check::run_pc_check(
-            Path::new(vodka_dir.trim()),
+            Path::new(vdir.trim()),
             game_dir.as_deref(),
             &cache_dir,
         )
     })
     .await
     .unwrap_or_default()
+}
+
+#[tauri::command]
+fn get_vram_observed() -> Option<serde_json::Value> {
+    let skuza = load_skuza_config();
+    let data_dir = resolve_data_dir(&skuza);
+    vodka_direct::read_vram_observed(&data_dir)
 }
 
 #[tauri::command]
@@ -2784,15 +2864,19 @@ fn check_mod_conflicts(
 }
 
 #[tauri::command]
-fn auto_fix_mod_conflicts(
+async fn auto_fix_mod_conflicts(
     vodka_dir: String,
     game_dir: Option<String>,
     data_dir: Option<String>,
 ) -> Result<Vec<String>, String> {
-    let gd = game_dir.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(Path::new);
-    let dd = data_dir.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(Path::new);
-    mod_registry::auto_fix_mod_conflicts(Path::new(vodka_dir.trim()), gd, dd)
-        .map_err(|e| e.to_string())
+    tauri::async_runtime::spawn_blocking(move || {
+        let gd = game_dir.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(Path::new);
+        let dd = data_dir.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(Path::new);
+        mod_registry::auto_fix_mod_conflicts(Path::new(vodka_dir.trim()), gd, dd)
+            .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -2881,17 +2965,21 @@ fn remove_builtin_mod(
 }
 
 #[tauri::command]
-fn install_mod_korean_pack(
+async fn install_mod_korean_pack(
     vodka_dir: String,
     mod_id: String,
     file_path: String,
 ) -> Result<String, String> {
-    mod_updater::install_mod_korean_pack(
-        Path::new(vodka_dir.trim()),
-        &mod_id,
-        Path::new(file_path.trim()),
-    )
-    .map_err(|e| e.to_string())
+    tauri::async_runtime::spawn_blocking(move || {
+        mod_updater::install_mod_korean_pack(
+            Path::new(vodka_dir.trim()),
+            &mod_id,
+            Path::new(file_path.trim()),
+        )
+        .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -2901,8 +2989,66 @@ fn apply_embedded_korean_pack(vodka_dir: String, mod_id: String) -> Result<Strin
 }
 
 #[tauri::command]
-fn launch_lucia_installer(vodka_dir: String) -> Result<String, String> {
-    mod_updater::launch_lucia_installer(Path::new(vodka_dir.trim())).map_err(|e| e.to_string())
+async fn launch_lucia_installer(vodka_dir: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        mod_updater::launch_lucia_installer(Path::new(vodka_dir.trim())).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn download_whitehorse_studio(app: tauri::AppHandle, vodka_dir: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        lucia::download_whitehorse_studio(&app, Path::new(vodka_dir.trim())).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+fn cancel_whitehorse_download() {
+    lucia::cancel_whitehorse_download();
+}
+
+#[tauri::command]
+async fn import_whitehorse_studio_folder(vodka_dir: String, src_dir: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        lucia::import_whitehorse_studio_folder(Path::new(vodka_dir.trim()), Path::new(src_dir.trim()))
+            .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn launch_whitehorse_studio(
+    vodka_dir: String,
+    game_dir: Option<String>,
+    data_dir: Option<String>,
+) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let gd = game_dir.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(Path::new);
+        let dd = data_dir.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(Path::new);
+        lucia::launch_whitehorse_studio(Path::new(vodka_dir.trim()), gd, dd).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn activate_whitehorse_combo(
+    vodka_dir: String,
+    game_dir: Option<String>,
+    folder_name: String,
+) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let gd = game_dir.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(Path::new);
+        lucia::activate_whitehorse_combo(Path::new(vodka_dir.trim()), gd, &folder_name)
+            .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -2946,15 +3092,23 @@ fn restore_lucia_stock(vodka_dir: String, game_dir: Option<String>) -> Result<St
 }
 
 #[tauri::command]
-fn cleanup_unused_lucia_combos(vodka_dir: String, game_dir: Option<String>) -> Result<String, String> {
-    let gd = game_dir.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(Path::new);
-    lucia::cleanup_unused_lucia_combos(Path::new(vodka_dir.trim()), gd).map_err(|e| e.to_string())
+async fn cleanup_unused_lucia_combos(vodka_dir: String, game_dir: Option<String>) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let gd = game_dir.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(Path::new);
+        lucia::cleanup_unused_lucia_combos(Path::new(vodka_dir.trim()), gd).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-fn remove_legacy_lucia_mods(vodka_dir: String, game_dir: Option<String>) -> Result<String, String> {
-    let gd = game_dir.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(Path::new);
-    lucia::remove_legacy_lucia_mods(Path::new(vodka_dir.trim()), gd).map_err(|e| e.to_string())
+async fn remove_legacy_lucia_mods(vodka_dir: String, game_dir: Option<String>) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let gd = game_dir.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(Path::new);
+        lucia::remove_legacy_lucia_mods(Path::new(vodka_dir.trim()), gd).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 // --- Phase 4: Vice-Kor-Sub 3.3.0 Native Korean Subtitles ---
@@ -3195,7 +3349,8 @@ fn main() {
                                 .map(|p| p.to_string_lossy().to_string())
                         });
                         if let Some(d) = dir {
-                            let _ = launch_vodka(d);
+                            let cfg = extras::read_skuza_config_value();
+                            let _ = vodka_direct::launch_vodka_direct(app, Path::new(d.trim()), &cfg);
                         }
                     }
                     "quit" => {
@@ -3222,6 +3377,24 @@ fn main() {
             }
             let _ = tray_builder.build(app)?;
             Ok(())
+        })
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                if window.label() == "main" {
+                    let prefs = extras::load_prefs();
+                    match prefs.close_behavior.as_str() {
+                        "tray" => {
+                            api.prevent_close();
+                            let _ = window.hide();
+                        }
+                        "ask" => {
+                            api.prevent_close();
+                            let _ = window.emit("slvk-close-requested", ());
+                        }
+                        _ => {}
+                    }
+                }
+            }
         })
         .invoke_handler(tauri::generate_handler![
             get_status,
@@ -3355,6 +3528,12 @@ fn main() {
             restore_lucia_stock,
             cleanup_unused_lucia_combos,
             remove_legacy_lucia_mods,
+            download_whitehorse_studio,
+            cancel_whitehorse_download,
+            import_whitehorse_studio_folder,
+            launch_whitehorse_studio,
+            activate_whitehorse_combo,
+            get_vram_observed,
             get_vice_kor_sub_status,
             ensure_vise_online,
             install_vice_kor_sub_zip,

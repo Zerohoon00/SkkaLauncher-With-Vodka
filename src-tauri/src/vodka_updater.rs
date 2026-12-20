@@ -117,7 +117,31 @@ fn single_wrapper(archive: &mut ZipArchive<File>) -> Option<PathBuf> {
     top
 }
 
+fn validate_download_url(url: &str) -> Result<()> {
+    let trimmed = url.trim();
+    let Some(rest) = trimmed.strip_prefix("https://") else {
+        bail!("허용되지 않는 업데이트 URL 형식입니다 (HTTPS 필요): {trimmed}");
+    };
+    let host = rest.split(['/', '?', '#']).next().unwrap_or("").to_ascii_lowercase();
+    let allowed = [
+        "github.com",
+        "api.github.com",
+        "objects.githubusercontent.com",
+        "release-assets.githubusercontent.com",
+        "codeload.github.com",
+        "git.gtahub.st",
+    ];
+    if !allowed.iter().any(|d| host == *d || host.ends_with(&format!(".{d}"))) {
+        bail!("신뢰되지 않는 업데이트 도메인입니다: {host}");
+    }
+    Ok(())
+}
+
 pub fn install_vodka_update(vodka_dir: &Path, download_url: &str) -> Result<String> {
+    if crate::mod_updater::is_game_or_vodka_running() {
+        bail!("게임 또는 VODKA 실행 중에는 업데이트할 수 없습니다. 종료한 뒤 다시 시도해 주세요.");
+    }
+    validate_download_url(download_url)?;
     fs::create_dir_all(vodka_dir).context("vodka_dir 생성 실패")?;
     let mut resp = http_client(120)?.get(download_url).send()?.error_for_status()?;
     let mut tmp = NamedTempFile::new().context("임시 파일 생성 실패")?;
@@ -141,10 +165,18 @@ pub fn install_vodka_update(vodka_dir: &Path, download_url: &str) -> Result<Stri
         count += 1;
     }
     if count == 0 { bail!("적용할 파일이 아카이브에 없습니다."); }
+    // Evail의 구버전 백업(vodka.exe.original)이 남아 있으면 추후 제거 시 구버전으로 롤백되는 문제 방지
+    let stale_orig = vodka_dir.join("vodka.exe.original");
+    if stale_orig.is_file() {
+        let _ = fs::remove_file(&stale_orig);
+    }
     Ok(format!("VODKA 업데이트 완료 ({count}개 파일 적용)"))
 }
 
 pub fn rollback_vodka(vodka_dir: &Path) -> Result<String> {
+    if crate::mod_updater::is_game_or_vodka_running() {
+        bail!("게임 또는 VODKA 실행 중에는 롤백할 수 없습니다. 종료한 뒤 다시 시도해 주세요.");
+    }
     let bak = vodka_dir.join("vodka.exe.prev.bak");
     if !bak.is_file() { return Err(anyhow!("롤백 백업(vodka.exe.prev.bak)이 없습니다.")); }
     fs::copy(&bak, vodka_dir.join("vodka.exe")).context("vodka.exe 롤백 실패")?;

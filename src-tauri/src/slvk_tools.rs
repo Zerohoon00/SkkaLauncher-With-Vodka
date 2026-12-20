@@ -8,7 +8,7 @@ use std::time::UNIX_EPOCH;
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipWriter};
 
-const SAFE_MODE_TARGETS: &[&str] = &["dxgi.dll", "d3d12.dll"];
+const SAFE_MODE_TARGETS: &[&str] = &["dxgi.dll", "d3d12.dll", "ReShade64.dll", "version.dll", "xinput1_4.dll"];
 const CACHE_TARGETS: &[(&str, &str)] = &[
     ("shaders", "셰이더 캐시"),
     ("pipelines", "파이프라인 캐시"),
@@ -103,6 +103,9 @@ pub fn auto_fix_diagnostics(
 
     for (disabled_rel, enabled_rel) in [
         ("dxgi.dll.disabled", "dxgi.dll"),
+        ("d3d12.dll.disabled", "d3d12.dll"),
+        ("OptiScaler/plugins/MFGUnlocker.asi.disabled", "OptiScaler/plugins/MFGUnlocker.asi"),
+        ("mfg/MFGUnlocker.dll.disabled", "mfg/MFGUnlocker.dll"),
         ("MFGUnlocker.asi.disabled", "MFGUnlocker.asi"),
         ("mods/MFGUnlocker.asi.disabled", "mods/MFGUnlocker.asi"),
     ] {
@@ -132,15 +135,19 @@ pub fn auto_fix_diagnostics(
         }
         candidates.push(vodka_dir.join("packages/menyoo/menyooStuff/languages/ko-KR.json"));
 
+        if let Some(parent) = ko_dst.parent() {
+            fs::create_dir_all(parent)
+                .with_context(|| format!("디렉터리 생성 실패: {}", parent.display()))?;
+        }
         if let Some(ko_src) = candidates.into_iter().find(|p| p.is_file()) {
-            if let Some(parent) = ko_dst.parent() {
-                fs::create_dir_all(parent)
-                    .with_context(|| format!("디렉터리 생성 실패: {}", parent.display()))?;
-            }
             fs::copy(&ko_src, &ko_dst).with_context(|| {
                 format!("ko-KR.json 복구 실패: {} -> {}", ko_src.display(), ko_dst.display())
             })?;
             fixes.push("menyooStuff/languages/ko-KR.json 복구 완료".to_string());
+        } else {
+            fs::write(&ko_dst, crate::mods::EMBEDDED_MENYOO_KO_JSON)
+                .with_context(|| format!("내장 ko-KR.json 복구 실패: {}", ko_dst.display()))?;
+            fixes.push("menyooStuff/languages/ko-KR.json 내장 한글팩으로 복구 완료".to_string());
         }
     }
 
@@ -457,7 +464,7 @@ fn load_snapshot_meta_map(snap_dir: &Path) -> BTreeMap<String, SnapshotMeta> {
     let meta_path = snap_dir.join(SNAPSHOT_META_FILE);
     fs::read_to_string(&meta_path)
         .ok()
-        .and_then(|s| serde_json::from_str(&s).ok())
+        .and_then(|s| serde_json::from_str(s.trim_start_matches('\u{feff}')).ok())
         .unwrap_or_default()
 }
 
